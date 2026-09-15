@@ -36,8 +36,8 @@ O que pode mudar. Fora disto, nao tocar.
 
 ### Como verificar
 
-Comandos concretos, na ordem. Se o shell do Cursor falhar no Windows, o
-humano/pai reroda a partir do sidecar `## Verificacao`.
+Comandos concretos, na ordem. O worker TEM que roda-los neste run. Shell
+recusado → Status BLOCKED e o comando em Bloqueios — nao "fica para o humano".
 
 ### Nao faca
 

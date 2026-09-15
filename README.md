@@ -4,7 +4,7 @@ Skill para o [Claude Code](https://docs.claude.com/en/docs/claude-code) e script
 
 O trabalho roda na **cota da Cursor**. A janela de 5h da Anthropic fica para orquestrar: recortar o brief, ler o sidecar de HANDOFF e decidir se aceita, retoma ou escala. O pai não implementa. Quando fala com o humano, credita o executor com `perfil:` e `modelo:` do sidecar.
 
-Versão da skill: **1.3.0**.
+Versão da skill: **1.3.1**.
 
 ## Quando usar
 
@@ -107,7 +107,7 @@ Todo despacho injeta um preâmbulo: ler `CLAUDE.md` / `AGENTS.md` / `.cursorrule
 - Proximo passo:
 - Bloqueios:
 ## Verificacao
-- <comandos que terminam, ou 'nenhum'>
+- <comando que o worker rodou → exit N, ou 'nenhum'>
 ```
 
 Depois do run o script grava um sidecar `*.handoff.md` com esse bloco e, nos perfis de escrita, `git status --short` e `git diff --stat` medidos no checkout.
@@ -128,7 +128,12 @@ O pai lê o sidecar. O `.md` completo é trilha para o humano. Resumo ao humano 
 2. Permissões em `<repo>/.cursor/cli.json` — copie `referencia/cli-json-template.json` (Unix) ou `referencia/cli-json-template.windows.json` (Windows, sem `find.exe`). Sem isso, `lote`/`implementar` escrevem mas podem não se verificar.
 3. `.delegacao/logs/` no `.gitignore`; `.delegacao/briefs/` versionado. Copie `referencia/gitignore-snippet`. Não ignore a pasta `.delegacao/` inteira.
 
-`deny` tem precedência sobre `allow`. Não use `--yolo` em repo com scripts de deploy. O worker não fecha commit nem deixa processo no ar.
+`deny` tem precedência sobre `allow`. O CLI em `approvalMode: allowlist` só
+roda o **primeiro token** listado: `.\scripts\build\build-delphi.ps1` não casa
+com `Shell(msbuild*)` — precisa de `Shell(*build-delphi.ps1*)` (e, no Windows,
+`Shell(powershell*)`). Sem isso o worker recusa o build e entrega
+`DONE_WITH_CONCERNS`. Não use `--yolo` em repo com scripts de deploy. O worker
+não fecha commit nem deixa processo no ar.
 
 ## Layout
 

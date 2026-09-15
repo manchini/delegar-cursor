@@ -1,7 +1,7 @@
 ---
 name: delegar-cursor
 description: Delegar trabalho do Claude Code para o Cursor CLI (agent) em modo headless, com roteamento de modelo consciente de custo e contrato de handoff. Use quando quiser poupar a janela de 5h da Anthropic, despachar trabalho mecanico ou de analise em lote, tocar planos de longa duracao entre sessoes, ou quando o usuario falar em delegar, cursor-agent, economizar cota, offload de tarefa.
-version: 1.3.0
+version: 1.3.1
 source: session-knowledge
 ---
 
@@ -45,6 +45,7 @@ Este é o loop. Não improvise — improvisar, para o Opus, costuma ser reler o 
 5. **Decida com evidência, não com prosa** (leia só o sidecar):
    - `saida: 0` + `status: DONE` + `Bloqueios: nenhum` + `git status` batendo com `Arquivos tocados` → aceitar.
    - `saida: 0` + `status: DONE_WITH_CONCERNS` → **não** é aceite mudo. Leia `Pendente` e `## Verificacao` no sidecar.
+     Se o Pendente diz que o build/teste **não rodou** (shell recusado, "fica para o humano") → **não aceitar**. `-Continuar` no mesmo `-Rotulo` só com o comando de verificação.
    - `saida: 2` + `timeout: sim` → confira `git status` antes de `-Continuar`; pode haver edição pela metade.
    - `saida: 2` ou `Bloqueios` preenchido ou `status: BLOCKED`/`NEEDS_CONTEXT` → follow-up curto com `-Continuar` no **mesmo** `-Rotulo`, ou `-Premium` num **run novo** (não misture perfil no `--resume`).
    - `saida: 1` → o CLI quebrou; leia `## STDERR` no sidecar, não o log inteiro.
@@ -170,7 +171,7 @@ Todo despacho injeta um preâmbulo que:
 - Proximo passo:
 - Bloqueios:
 ## Verificacao
-- <comandos que terminam, ou 'nenhum'>
+- <comando que o worker rodou → exit N, ou 'nenhum'>
 ```
 
 Nits vão em `Pendente` com `DONE_WITH_CONCERNS`, não em `Bloqueios`.
@@ -270,9 +271,12 @@ acompanha o `.live`; o pai lê o sidecar.
 3. `.delegacao/logs/` no `.gitignore`; `.delegacao/briefs/` versionado. Copie
    `referencia/gitignore-snippet`. Não ignore a pasta `.delegacao/` inteira.
 
-`deny` tem precedência sobre `allow`. Nunca use `--yolo` em repo com scripts de
-deploy ou empacotamento. `git add`/`commit`/`push` e servidores (`npm run dev`)
-ficam no deny de propósito: o worker não fecha commit nem deixa processo no ar.
+`deny` tem precedência sobre `allow`. Em `approvalMode: allowlist` o CLI casa o
+**primeiro token**: `.\scripts\build\build-delphi.ps1` não passa só com
+`Shell(msbuild*)`. Inclua `Shell(*build-delphi.ps1*)` e `Shell(powershell*)`.
+Nunca use `--yolo` em repo com scripts de deploy ou empacotamento.
+`git add`/`commit`/`push` e servidores (`npm run dev`) ficam no deny de
+propósito: o worker não fecha commit nem deixa processo no ar.
 
 ## Instalação do CLI (se faltar)
 

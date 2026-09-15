@@ -32,7 +32,13 @@
       "Shell(pnpm:test*)",
       "Shell(python:-m pytest*)",
       "Shell(pytest*)",
-      "Shell(ruff*)"
+      "Shell(ruff*)",
+      "Shell(echo)",
+      "Shell(cmd*)",
+      "Shell(powershell*)",
+      "Shell(pwsh*)",
+      "Shell(msbuild*)",
+      "Shell(*build-delphi.ps1*)"
     ],
     "deny": [
       "Shell(rm)",
@@ -50,7 +56,6 @@
       "Shell(cargo:publish*)",
       "Shell(cargo:install*)",
       "Shell(npm:publish*)",
-      "Shell(msbuild*)",
       "Write(.cursor/**)",
       "Write(scripts/deploy/**)",
       "Read(.env*)",

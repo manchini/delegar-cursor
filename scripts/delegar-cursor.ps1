@@ -339,6 +339,15 @@ function Invoke-DelegarDoctor {
         } else {
             Write-Host '  ok cli.json denies criticos' -ForegroundColor DarkGray
         }
+        $temBuildDelphi = Test-Path (Join-Path $repoRaiz 'scripts\build\build-delphi.ps1')
+        if ($temBuildDelphi) {
+            if ($rawCli -match '(?s)"deny"\s*:\s*\[[^\]]*msbuild') {
+                $avisos.Add('cli.json deny inclui msbuild, mas este repo tem scripts/build/build-delphi.ps1')
+            }
+            if ($rawCli -notmatch 'build-delphi') {
+                $avisos.Add('cli.json allow sem *build-delphi.ps1* — em allowlist o worker recusa o script (primeiro token). Adicione Shell(*build-delphi.ps1*) e Shell(powershell*).')
+            }
+        }
     }
 
     $giPath = Join-Path $repoRaiz '.gitignore'
@@ -439,11 +448,24 @@ $arqLive    = "$arqLog.live"
 # --- preambulo ---------------------------------------------------------------
 $blocoGit = @"
 NAO execute git add, git commit, git push, git checkout, git reset nem git clean.
-O commit fica a cargo de quem despachou. Voce so edita arquivos e roda
-verificacao (test, build, fmt, clippy) que TERMINA.
+O commit fica a cargo de quem despachou. Voce so edita arquivos e EXECUTA a
+verificacao do enunciado (test, build, fmt) que TERMINA.
 Nao suba servidor de longa duracao (cargo run em foreground, npm run dev,
 vite dev). Se a tarefa pedir um processo no ar, declare isso em Bloqueios
 em vez de deixa-lo rodando.
+"@
+
+$blocoVerificacao = @"
+Build/teste neste run, nao depois. Depois de editar, RODE os comandos de
+verificacao do enunciado. A secao final Verificacao do HANDOFF lista o que
+VOCE rodou e o exit code — nao e uma lista para o humano.
+
+Se o Shell recusar o comando:
+- script .ps1: tente uma vez com powershell -NoProfile -File <script> <args>
+  (o primeiro token precisa estar no allowlist do .cursor/cli.json).
+- se continuar recusado: Status BLOCKED, Bloqueios com o comando recusado.
+Nao marque DONE nem DONE_WITH_CONCERNS com "build fica para o humano" ou
+"o terminal foi recusado". Nao use echo como teste de terminal.
 "@
 
 $blocoHandoff = @"
@@ -468,7 +490,7 @@ Ao terminar, encerre a resposta com estas duas secoes, nesta ordem, e nada depoi
 - Proximo passo: <acao unica e concreta>
 - Bloqueios: <o que exige decisao humana ou modelo maior, ou 'nenhum'>
 ## Verificacao
-- <comandos que terminam e que o humano deve rerodar, ou 'nenhum'>
+- <comando que voce rodou → exit N; 'nenhum' so se o enunciado nao pedia verificacao>
 "@
 
 if ($sessaoResume) {
@@ -477,6 +499,8 @@ Continuacao da mesma sessao. Nao releia o repositorio do zero: use o contexto
 ja carregado. So faca o que o follow-up pede.
 
 $blocoGit
+
+$blocoVerificacao
 
 Responda em portugues do Brasil.
 
@@ -490,6 +514,8 @@ $corpo
 $blocoConvencao
 
 $blocoGit
+
+$blocoVerificacao
 
 Responda em portugues do Brasil.
 

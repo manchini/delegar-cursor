@@ -4,7 +4,7 @@ Skill para o [Claude Code](https://docs.claude.com/en/docs/claude-code) e script
 
 O trabalho roda na **cota da Cursor**. A janela de 5h da Anthropic fica para orquestrar: recortar o brief, ler o sidecar de HANDOFF e decidir se aceita, retoma ou escala. O pai não implementa. Quando fala com o humano, credita o executor com `perfil:` e `modelo:` do sidecar.
 
-Versão da skill: **1.3.1**.
+Versão da skill: **1.4.0**.
 
 ## Quando usar
 
@@ -54,6 +54,9 @@ $d = "$env:USERPROFILE\.claude\skills\delegar-cursor\scripts\delegar-cursor.ps1"
 # volume mecânico com spec já decidida
 & $d -Perfil lote -Tarefa "Renomeie X para Y em todos os módulos de src/"
 
+# teto xhigh depois de high falhar — run novo, não -Continuar
+& $d -Perfil implementar -Teto -Arquivo .delegacao/briefs/fase-01.md -Rotulo fase01-teto -SoLog
+
 # diagnóstico (não despacha)
 & $d -Doctor -Repo "C:\dev\projeto"
 
@@ -69,34 +72,52 @@ Get-Content -Wait <repo>\.delegacao\logs\<arquivo>.md.live
 
 `-TimeoutMin` impõe teto de relógio (default por perfil; `0` desliga). `-Notificar` dispara toast/som no Windows ao terminar, sem escrever no stdout.
 
+## Saída parcial (streaming)
+
+O despacho roda com `stream-json --stream-partial-output`. Fragmentos de texto e chamadas de ferramenta vão ao vivo para `<log>.md.live`, que some quando o `.md` definitivo é gravado. Se sobrar um `.live`, o run foi interrompido (`-Doctor` acusa).
+
+`-AoVivo` ecoa o stream no console (raciocínio em cinza, ferramentas em ciano). A trilha de ferramentas é o progresso real num run de escrita:
+
+```text
+Vou ler `sub/dados.txt` e gerar `sub/dados_ord.txt` ordenado.
+
+  > read sub/dados.txt
+  > edit sub/dados_ord.txt
+Criei `sub/dados_ord.txt` com as linhas de Z para A.
+```
+
+`-AoVivo` é opt-in de propósito. Quando quem despacha é um agente, o console vira contexto: o NDJSON amplifica o texto em ~50x (medido: 21.375 bytes de eventos para 403 bytes de resposta), e a saída de uma ferramenta só chega ao agente quando o processo termina. O par que funciona: o agente despacha sem `-AoVivo`, o humano acompanha o `.live`, o agente lê o sidecar.
+
 ## Perfis e cota
 
 A cota da Cursor não é uniforme:
 
 | Pool | Modelos | Uso |
 |---|---|---|
-| **abrangente** | `composer-2.5`, `cursor-grok-4.6-*` | liberal (o default) |
+| **abrangente** | `composer-2.5`, `cursor-grok-4.6-high`, `cursor-grok-4.6-xhigh` | allowlist (o default) |
 | **premium** | opus, Codex, GPT-5.x, Sonnet, Fable | cota paga; exige `-Premium` |
 
-Dentro do abrangente, esforço não custa cota — custa latência. O default é o teto (`xhigh`). Modelo desconhecido é tratado como premium (falha segura).
+Preço por token no abrangente é o mesmo; tokens por tarefa sobem com o esforço. O default é **high**. `xhigh` é `-Teto` (run novo). Fast e `auto` são abortados. Modelo fora da allowlist é premium (falha segura).
 
 | Perfil | Modelo | Pool | Acesso | Para quê |
 |---|---|---|---|---|
 | `varredura` | grok-4.6-high | abrangente | read-only | trivial e com pressa |
-| `analise` | grok-4.6-xhigh | abrangente | read-only | entender, comparar, auditar |
-| `plano` | grok-4.6-xhigh | abrangente | read-only | design e fases |
+| `analise` | grok-4.6-high | abrangente | read-only | entender, comparar, auditar |
+| `plano` | grok-4.6-high | abrangente | read-only | design e fases |
 | `lote` | composer-2.5 | abrangente | escrita | volume mecânico |
-| `implementar` | grok-4.6-xhigh | abrangente | escrita | implementação com raciocínio |
+| `implementar` | grok-4.6-high | abrangente | escrita | implementação com raciocínio |
 | `critico` | claude-opus-5-thinking-high | premium | read-only | revisão de alto impacto |
 | `debug` | gpt-5.3-codex-high | premium | escrita | bug que o abrangente não resolveu |
 
 Não use `--mode plan` em `-p`: em headless ele não emite stdout. O perfil `plano` roda em `ask`.
 
-Escalonamento para premium é **run novo** com `-Premium`, não `-Continuar`. O gatilho é evidência no sidecar (`Bloqueios` preenchido ou revisão reprovada), não palpite.
+Escalonamento: high primeiro; `-Continuar` no mesmo worker; `-Teto` (xhigh) é **run novo** depois de high falhar; premium é **run novo** com `-Premium`, só com OK do humano. O gatilho é evidência no sidecar, não palpite.
+
+`varredura`, `analise` e `plano` usam o mesmo modelo e modo; só mudam o timeout e o nome do log.
 
 ## Handoff
 
-Todo despacho injeta um preâmbulo: ler `CLAUDE.md` / `AGENTS.md` / `.cursorrules` da raiz, proibir `git add`/`commit`/`push` e servidor que não termina, e exigir:
+Todo despacho injeta um preâmbulo: ler `CLAUDE.md` / `AGENTS.md` / `.cursorrules` da raiz, ler **só** o que o brief lista em Arquivos no escopo (glob/`**` no repo é `Bloqueios`), proibir `git add`/`commit`/`push` e servidor que não termina, rodar a verificação do brief no próprio run (shell recusado vira `BLOCKED`), e exigir:
 
 ```text
 ## HANDOFF
@@ -148,4 +169,4 @@ referencia/cli-json-template.windows.json
 referencia/gitignore-snippet
 ```
 
-Detalhe operacional (playbook do pai, streaming, códigos de saída) está em [`SKILL.md`](SKILL.md).
+Playbook do orquestrador (loop, tabela sidecar → ação, escada de escalonamento) está em [`SKILL.md`](SKILL.md).

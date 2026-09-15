@@ -8,7 +8,7 @@
   Cliente principal: Claude Code (Opus, thinking low) como orquestrador.
 
   POOLS (conta Pro+):
-    abrangente : composer-2.5 e cursor-grok-4.x-*  -> uso liberal
+    abrangente : composer-2.5, cursor-grok-4.6-high, cursor-grok-4.6-xhigh
     premium    : opus-5, codex-5.3, gpt-5.6, sonnet-5, fable-5 -> cota paga
 
   O CLI da Cursor NAO expoe comando de quota agregada (verificado em --help e
@@ -18,18 +18,18 @@
   log e do sidecar de HANDOFF. Controle de gasto: POLITICA no despacho +
   MEDICAO por despacho.
 
-    1. O default e SEMPRE pool abrangente.
-    2. DENTRO do pool abrangente, esforco nao custa cota - custa LATENCIA. Nao
-       existe razao para racionar qualidade ali: o default e o teto (xhigh).
-    3. A unica fronteira que importa e a do pool. Qualquer modelo fora do
-       abrangente exige -Premium explicito. Modelo desconhecido e tratado como
-       premium (falha segura).
+    1. O default e SEMPRE pool abrangente, no esforco high (nao xhigh).
+    2. Preco por token no abrangente e o mesmo; tokens POR TAREFA sobem com o
+       esforco (thinking, voltas, cache). Por isso o default e high. Teto
+       (xhigh) e opt-in via -Teto, run novo.
+    3. A unica fronteira de pool e a allowlist. Qualquer modelo fora dela
+       exige -Premium. Modelo desconhecido e tratado como premium (falha
+       segura). Fast e auto sao abortados: nao sao premium, sao desperdicio.
 
   ESCALONAMENTO (deliberadamente nao automatizado):
-    Rode no pool abrangente primeiro - e ele ja roda no teto de esforco. So
-    escale quando o sidecar de HANDOFF voltar com Bloqueios preenchido, ou
-    quando a revisao reprovar a saida. Follow-up no mesmo worker: -Continuar.
-    Escalacao premium e um RUN NOVO, nao -Continuar.
+    Rode no abrangente high primeiro. Follow-up no mesmo worker: -Continuar.
+    -Teto (xhigh) e um RUN NOVO, depois de high falhar. Premium tambem e
+    run novo, com -Premium. Nao misture -Teto com -Continuar.
 
   SAIDA PARA O PAI (Claude Code):
     Quando o stdout esta redirecionado (despacho por agente) e nao ha -AoVivo,
@@ -48,17 +48,22 @@
   Raiz do repositorio alvo. Default: repo git do diretorio atual.
 
 .PARAMETER Perfil
-  varredura   : grok-4.6-high  | read-only | trivial e com pressa (unico degrau abaixo do teto)
-  analise     : grok-4.6-xhigh | read-only | entender, comparar, auditar
-  plano       : grok-4.6-xhigh | read-only | design e fases
+  varredura   : grok-4.6-high  | read-only | trivial e com pressa
+  analise     : grok-4.6-high  | read-only | entender, comparar, auditar
+  plano       : grok-4.6-high  | read-only | design e fases
   lote        : composer-2.5   | ESCRITA   | volume mecanico: rename, boilerplate, aplicar spec pronta
-  implementar : grok-4.6-xhigh | ESCRITA   | implementacao que exige raciocinio
+  implementar : grok-4.6-high  | ESCRITA   | implementacao que exige raciocinio
   critico     : opus-5-thinking| read-only | PREMIUM - revisao de alto impacto
   debug       : codex-5.3-high | ESCRITA   | PREMIUM - bug que o pool abrangente nao resolveu
 
+.PARAMETER Teto
+  Sobe o Grok do perfil de high para xhigh (ainda abrangente). Run novo:
+  nao misture com -Continuar / -Sessao. So depois de high falhar, ou brief
+  que o pai ja julga dificil. Nao se aplica a lote/critico/debug.
+
 .PARAMETER Premium
   Libera modelo do pool pago. Obrigatorio para -Perfil critico/debug ou
-  -Modelo fora do pool abrangente.
+  -Modelo fora da allowlist abrangente.
 
 .PARAMETER Continuar
   Retoma a sessao mais recente com o mesmo -Rotulo (frontmatter sessao:).
@@ -94,6 +99,9 @@
   .\delegar-cursor.ps1 -Perfil implementar -Arquivo .delegacao/briefs/fase-01.md -Rotulo fase01 -SoLog
 
 .EXAMPLE
+  .\delegar-cursor.ps1 -Perfil implementar -Teto -Arquivo .delegacao/briefs/fase-01.md -Rotulo fase01-teto -SoLog
+
+.EXAMPLE
   .\delegar-cursor.ps1 -Perfil implementar -Continuar -Rotulo fase01 -Tarefa "O HANDOFF pediu o teste de mapa. So isso."
 #>
 [CmdletBinding(DefaultParameterSetName = 'Inline')]
@@ -113,6 +121,8 @@ param(
     [string] $Perfil = 'analise',
 
     [string] $Modelo,
+
+    [switch] $Teto,
 
     [switch] $Premium,
 
@@ -141,23 +151,28 @@ $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $scriptDir 'handoff-parse.ps1')
 
 # --- tabela de roteamento ----------------------------------------------------
-# Dentro do pool abrangente o esforco NAO custa cota - custa latencia. Por isso
-# o default e o teto (xhigh); 'varredura' existe so para quando a resposta
-# precisa voltar rapido e a tarefa e trivial.
+# Preco por token no abrangente e o mesmo; tokens por tarefa sobem com o
+# esforco. Default = high. xhigh so com -Teto (run novo).
 $rotas = @{
     'varredura'    = @{ modelo = 'cursor-grok-4.6-high';        acesso = 'ask'   }
-    'analise'      = @{ modelo = 'cursor-grok-4.6-xhigh';       acesso = 'ask'   }
+    'analise'      = @{ modelo = 'cursor-grok-4.6-high';        acesso = 'ask'   }
     # NAO use acesso='plan' aqui: --mode plan e feito para a TUI interativa
     # (o plano vai para aprovacao na interface) e em -p headless nao emite NADA
     # no stdout - verificado, 232s de run com saida vazia. Rascunho de plano e
     # analise read-only que devolve markdown; quem define que e plano e o
     # enunciado, nao a flag.
-    'plano'        = @{ modelo = 'cursor-grok-4.6-xhigh';       acesso = 'ask'   }
+    'plano'        = @{ modelo = 'cursor-grok-4.6-high';        acesso = 'ask'   }
     'lote'         = @{ modelo = 'composer-2.5';                acesso = 'write' }
-    'implementar'  = @{ modelo = 'cursor-grok-4.6-xhigh';       acesso = 'write' }
+    'implementar'  = @{ modelo = 'cursor-grok-4.6-high';        acesso = 'write' }
     'critico'      = @{ modelo = 'claude-opus-5-thinking-high'; acesso = 'ask'   }
     'debug'        = @{ modelo = 'gpt-5.3-codex-high';          acesso = 'write' }
 }
+
+$abrangentes = @(
+    'composer-2.5'
+    'cursor-grok-4.6-high'
+    'cursor-grok-4.6-xhigh'
+)
 
 $timeoutPadrao = @{
     'varredura'   = 10
@@ -172,8 +187,26 @@ $timeoutPadrao = @{
 if ($TimeoutMin -lt -1) { throw '-TimeoutMin deve ser -1 (default), 0 (desligado) ou um inteiro positivo.' }
 
 function Get-Pool([string] $m) {
-    if ($m -match '^(composer-|cursor-grok-)' -or $m -eq 'auto') { return 'abrangente' }
+    if ($abrangentes -contains $m) { return 'abrangente' }
     return 'premium'
+}
+
+function Test-SlugProibido([string] $m) {
+    if ($m -eq 'auto' -or $m -like 'auto-*') {
+        Write-Host ''
+        Write-Host "  BLOQUEADO: '$m' nao entra no despacho." -ForegroundColor Yellow
+        Write-Host '  Auto pode ir para Fast ou para Other Models. Use um slug da allowlist:' -ForegroundColor Gray
+        Write-Host '    composer-2.5 | cursor-grok-4.6-high | cursor-grok-4.6-xhigh (-Teto)' -ForegroundColor Gray
+        Write-Host ''
+        throw "Modelo '$m' bloqueado (auto)."
+    }
+    if ($m -match '-fast$' -or $m -eq 'composer-2.5-fast') {
+        Write-Host ''
+        Write-Host "  BLOQUEADO: '$m' e variante Fast (2x o preco, mesma qualidade)." -ForegroundColor Yellow
+        Write-Host '  Delegacao assincrona nao precisa de Fast. Use o slug sem -fast.' -ForegroundColor Gray
+        Write-Host ''
+        throw "Modelo '$m' bloqueado (fast)."
+    }
 }
 
 $rota = $null
@@ -183,15 +216,31 @@ if (-not $Doctor) {
     $rota = $rotas[$Perfil]
     if (-not $Modelo) { $Modelo = $rota.modelo }
     $acesso = $rota.acesso
+
+    if ($Teto) {
+        if ($Continuar -or $Sessao) {
+            throw '-Teto e run novo: nao misture com -Continuar / -Sessao. High falhou -> run novo com -Teto.'
+        }
+        if ($Modelo -eq 'cursor-grok-4.6-high') {
+            $Modelo = 'cursor-grok-4.6-xhigh'
+        } elseif ($Modelo -eq 'cursor-grok-4.6-xhigh') {
+            Write-Host '[delegar] aviso: -Teto com slug ja em xhigh; seguindo.' -ForegroundColor DarkYellow
+        } else {
+            throw "-Teto so sobe Grok high -> xhigh. Perfil/modelo atual: $Perfil / $Modelo"
+        }
+    }
+
+    Test-SlugProibido $Modelo
     $pool = Get-Pool $Modelo
 
     if ($pool -eq 'premium' -and -not $Premium) {
         Write-Host ''
         Write-Host "  BLOQUEADO: '$Modelo' esta no pool PREMIUM (cota paga da Cursor)." -ForegroundColor Yellow
         Write-Host ''
-        Write-Host '  O pool abrangente ja roda no teto de esforco. Tente primeiro:' -ForegroundColor Gray
-        Write-Host '    -Perfil implementar  (grok-4.6-xhigh, ESCRITA)' -ForegroundColor Gray
-        Write-Host '    -Perfil analise      (grok-4.6-xhigh, read-only)' -ForegroundColor Gray
+        Write-Host '  O pool abrangente defaulta high. Tente primeiro:' -ForegroundColor Gray
+        Write-Host '    -Perfil implementar  (grok-4.6-high, ESCRITA)' -ForegroundColor Gray
+        Write-Host '    -Perfil analise      (grok-4.6-high, read-only)' -ForegroundColor Gray
+        Write-Host '    -Teto                (mesmo perfil, grok-4.6-xhigh, run novo)' -ForegroundColor Gray
         Write-Host ''
         Write-Host '  Follow-up no mesmo worker: -Continuar (nao e escalonamento).' -ForegroundColor Gray
         Write-Host '  Se realmente precisa de premium, repita o comando com -Premium.' -ForegroundColor Gray
@@ -323,6 +372,7 @@ function Invoke-DelegarDoctor {
                 Write-Host "  ok perfil $nome -> $slug" -ForegroundColor DarkGray
             }
         }
+        Write-Host ("  abrangente allowlist: " + ($abrangentes -join ', ')) -ForegroundColor DarkGray
     }
 
     $cliJsonPath = Join-Path $repoRaiz '.cursor\cli.json'
@@ -446,6 +496,12 @@ $arqHandoff = Join-Path $DirLog "$carimbo-$Perfil-$Rotulo.handoff.md"
 $arqLive    = "$arqLog.live"
 
 # --- preambulo ---------------------------------------------------------------
+$blocoEscopo = @"
+Leia so o que o enunciado lista em Arquivos no escopo (e os arquivos de
+convencao da raiz). Nao mapeie o repositorio. Glob / ** / busca no repo
+inteiro e Bloqueios, nao exploracao. Se o recorte nao bastar, PARE.
+"@
+
 $blocoGit = @"
 NAO execute git add, git commit, git push, git checkout, git reset nem git clean.
 O commit fica a cargo de quem despachou. Voce so edita arquivos e EXECUTA a
@@ -498,6 +554,8 @@ if ($sessaoResume) {
 Continuacao da mesma sessao. Nao releia o repositorio do zero: use o contexto
 ja carregado. So faca o que o follow-up pede.
 
+$blocoEscopo
+
 $blocoGit
 
 $blocoVerificacao
@@ -512,6 +570,8 @@ $corpo
 } else {
     $preambulo = @"
 $blocoConvencao
+
+$blocoEscopo
 
 $blocoGit
 
@@ -545,7 +605,7 @@ if (-not $SemLog -and -not (Test-Path $DirLog)) {
 }
 
 $cor = if ($pool -eq 'premium') { 'Yellow' } else { 'Cyan' }
-Write-Host "[delegar] perfil=$Perfil modelo=$Modelo pool=$pool acesso=$acesso" -ForegroundColor $cor
+Write-Host "[delegar] perfil=$Perfil modelo=$Modelo pool=$pool acesso=$acesso$(if ($Teto) { ' teto=sim' } else { '' })" -ForegroundColor $cor
 Write-Host "[delegar] repo=$repoRaiz origem=$origem" -ForegroundColor DarkGray
 if ($sessaoResume) { Write-Host "[delegar] resume=$sessaoResume" -ForegroundColor DarkGray }
 $timeoutEfetivo = if ($TimeoutMin -ge 0) { $TimeoutMin } else { [int]$timeoutPadrao[$Perfil] }

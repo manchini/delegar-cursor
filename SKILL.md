@@ -1,72 +1,27 @@
 ---
 name: delegar-cursor
 description: Delegar trabalho do Claude Code para o Cursor CLI (agent) em modo headless, com roteamento de modelo consciente de custo e contrato de handoff. Use quando quiser poupar a janela de 5h da Anthropic, despachar trabalho mecanico ou de analise em lote, tocar planos de longa duracao entre sessoes, ou quando o usuario falar em delegar, cursor-agent, economizar cota, offload de tarefa.
-version: 1.3.1
+version: 1.4.0
 source: session-knowledge
 ---
 
 # Delegar ao Cursor CLI
 
 Despacha tarefas para o `cursor-agent` headless. O trabalho roda **na cota da
-Cursor**, preservando a janela de 5h da assinatura Anthropic.
+Cursor** e preserva a janela de 5h da Anthropic.
 
-**Pai = Claude Code, Opus, thinking low.** O orquestrador recorta, escreve o
-brief, lê o sidecar de HANDOFF e decide se retoma ou escala. Não implementa.
-Thinking alto no pai gasta a janela sem melhorar o worker.
+**Você é o pai: Claude Code, Opus, thinking low.** Recorta, escreve o brief,
+lê o sidecar de HANDOFF e decide. Não implementa. Thinking medium só quando o
+brief em si é o trabalho difícil; se o problema pede high, o run certo é
+`-Perfil critico -Premium`.
 
-Quando falar com o humano, **credite o executor**. Cite `perfil:` e `modelo:`
-(slug) do sidecar — opcionalmente `pool:`. O pai orquestrou; quem analisou ou
-editou foi aquele modelo, na cota da Cursor. Frase do tipo "implementei" ou
-"alterei" sem nomear o worker é crédito errado.
-
-Script: `scripts/delegar-cursor.ps1` (nesta skill). Funciona em qualquer repo
-via `-Repo`. Diagnostico: `-Doctor`. Brief: `referencia/brief-template.md`.
-
-## Playbook do pai (Opus low)
-
-Este é o loop. Não improvise — improvisar, para o Opus, costuma ser reler o log.
-
-1. **Escreva o brief em arquivo**, não inline. Destino versionado:
-   `<repo>/.delegacao/briefs/<rotulo>.md`. Use o molde em
-   `referencia/brief-template.md`. Recorte: ~5 passos, ~10 arquivos, 1 camada.
-   O enunciado tem que ser autocontido: o worker não vê esta sessão.
-2. **Dispare em background**, sem `-AoVivo`:
-   ```powershell
-   $d = "$env:USERPROFILE\.claude\skills\delegar-cursor\scripts\delegar-cursor.ps1"
-   & $d -Perfil implementar -Arquivo .delegacao/briefs/<rotulo>.md -Rotulo <rotulo> -SoLog
-   ```
-   `-SoLog` é redundante quando o stdout já está redirecionado (Claude Code),
-   mas deixe explícito. O stdout do script é **só o caminho do sidecar**
-   `*.handoff.md`.
-3. **Não polle.** O humano acompanha o `.live`:
-   `Get-Content -Wait <repo>\.delegacao\logs\<arquivo>.md.live`
-4. **Ao terminar, leia só o sidecar** (`*.handoff.md`). Nunca o `.md` completo
-   — ele entra na janela de 5h e anula a economia.
-5. **Decida com evidência, não com prosa** (leia só o sidecar):
-   - `saida: 0` + `status: DONE` + `Bloqueios: nenhum` + `git status` batendo com `Arquivos tocados` → aceitar.
-   - `saida: 0` + `status: DONE_WITH_CONCERNS` → **não** é aceite mudo. Leia `Pendente` e `## Verificacao` no sidecar.
-     Se o Pendente diz que o build/teste **não rodou** (shell recusado, "fica para o humano") → **não aceitar**. `-Continuar` no mesmo `-Rotulo` só com o comando de verificação.
-   - `saida: 2` + `timeout: sim` → confira `git status` antes de `-Continuar`; pode haver edição pela metade.
-   - `saida: 2` ou `Bloqueios` preenchido ou `status: BLOCKED`/`NEEDS_CONTEXT` → follow-up curto com `-Continuar` no **mesmo** `-Rotulo`, ou `-Premium` num **run novo** (não misture perfil no `--resume`).
-   - `saida: 1` → o CLI quebrou; leia `## STDERR` no sidecar, não o log inteiro.
-6. **Credite o executor na resposta ao humano**, com os campos do sidecar, não
-   com o nome do pai. Exemplo: `perfil=implementar modelo=cursor-grok-4.6-xhigh
-   pool=abrangente`. Sem slug no sidecar (`modelo:` vazio) → diga só o perfil e
-   que o worker foi o Cursor CLI.
-7. **Thinking medium no pai** só quando o *brief* é o trabalho difícil (vários
-   docs, trade-off já discutido nesta sessão). High no Claude Code quase nunca:
-   se o problema pede isso, o run certo é `-Perfil critico -Premium`.
-
-**Dois writers no mesmo checkout não.** Um `-Rotulo` writer por conjunto de
-paths. Fase com Proxy e cliente em paralelo = dois briefs, paths disjuntos
-(`crates/` vs `apps/client`). Se os paths se sobrepõem, serialize.
-
-Não peça ao worker `cargo run` / `npm run dev` deixados no ar. Verificação
-headless é teste e build que **terminam**. Servidor no ar é do operador humano.
+- Script: `scripts/delegar-cursor.ps1` (qualquer repo via `-Repo`)
+- Molde do brief: `referencia/brief-template.md`
+- Diagnóstico sem gastar cota: `-Doctor`
 
 ## Quando delegar
 
-O corte **não** é por dificuldade — é por **onde está o contexto**.
+O corte é por **onde está o contexto**, não por dificuldade.
 
 | Fica no Claude Code | Vai para o Cursor |
 |---|---|
@@ -75,92 +30,96 @@ O corte **não** é por dificuldade — é por **onde está o contexto**.
 | Revisão do que vai para produção | Edição mecânica em lote, aplicar spec pronta |
 | Julgamento sobre trade-off já discutido | Rascunho de plano a partir de fontes nomeadas |
 
-Se você precisa explicar meia sessão de contexto para o enunciado fazer sentido,
-não delegue — o custo de montar o enunciado supera a economia.
-
-## Os dois pools (o ponto central)
-
-A cota da Cursor **não é capacidade uniforme**:
-
-- **abrangente** (uso liberal): `composer-2.5`, `cursor-grok-4.6-*`
-- **premium** (cota paga): `claude-opus-5-*`, `gpt-5.3-codex-*`, `gpt-5.6-*`, `sonnet-5`, `fable-5`
-
-O CLI **não expõe quota agregada**. Cada run devolve o próprio consumo no
-frontmatter do sidecar (`tokens_in`, `tokens_out`, `cache_read`). Controle =
-política no despacho + medição por despacho.
-
-**A única fronteira que importa é a do pool.** Dentro do abrangente, esforço não
-custa cota — custa **latência**. Racionar qualidade ali não economiza nada, só
-entrega resposta pior de graça. Por isso o default é o **teto (`xhigh`)**, e
-`varredura` existe apenas para quando a tarefa é trivial e você quer a resposta
-rápido.
+Se o enunciado precisa de meia sessão de contexto para fazer sentido, não delegue.
 
 ## Perfis
 
-| Perfil | Modelo | Pool | Acesso | Para quê |
-|---|---|---|---|---|
-| `varredura` | grok-4.6-**high** | abrangente | read-only | trivial e com pressa |
-| `analise` | grok-4.6-**xhigh** | abrangente | read-only | entender, comparar, auditar |
-| `plano` | grok-4.6-**xhigh** | abrangente | read-only | design e fases |
-| `lote` | composer-2.5 | abrangente | **escrita** | volume mecânico: rename, boilerplate, aplicar spec pronta |
-| `implementar` | grok-4.6-**xhigh** | abrangente | **escrita** | implementação que exige raciocínio |
-| `critico` | claude-opus-5-thinking-high | **premium** | read-only | revisão de alto impacto |
-| `debug` | gpt-5.3-codex-high | **premium** | **escrita** | bug que o abrangente não resolveu |
+| Perfil | Modelo | Pool | Acesso | Timeout (min) | Para quê |
+|---|---|---|---|---|---|
+| `varredura` | cursor-grok-4.6-high | abrangente | read-only | 10 | pergunta curta |
+| `analise` | cursor-grok-4.6-high | abrangente | read-only | 25 | entender, comparar, auditar |
+| `plano` | cursor-grok-4.6-high | abrangente | read-only | 25 | design e fases |
+| `lote` | composer-2.5 | abrangente | escrita | 45 | aplicar spec já decidida em volume |
+| `implementar` | cursor-grok-4.6-high | abrangente | escrita | 90 | implementação que exige raciocínio |
+| `critico` | claude-opus-5-thinking-high | premium | read-only | 30 | revisão de alto impacto |
+| `debug` | gpt-5.3-codex-high | premium | escrita | 60 | bug que o abrangente não resolveu |
 
-**Escrita: `lote` vs `implementar`.** O `composer-2.5` é rápido e bom em aplicar
-uma spec já decidida em volume. Quando a implementação exige raciocínio — decidir
-estrutura, resolver uma interação não óbvia, escrever algo que ainda não foi
-projetado em detalhe — use `implementar` (grok no teto). Ambos custam o mesmo.
+`varredura`, `analise` e `plano` usam o mesmo modelo e modo; só mudam o timeout
+e o nome do log. O que faz de um run um plano é o brief.
 
-Não use as variantes `-fast`: pagam prêmio por latência sem ganho de qualidade, e
-delegação assíncrona não precisa disso.
+Escrita: `lote` quando a spec já está decidida (rename, boilerplate, aplicar
+padrão); `implementar` quando o worker precisa decidir estrutura ou resolver
+interação não óbvia.
 
-**Nunca use `--mode plan` em `-p`.** Ele é feito para a TUI interativa, onde o
-plano vai para aprovação na interface; em headless não emite nada no stdout
-(verificado: 232s de run, saída vazia, nenhum arquivo em `.cursor/plans/`). Por
-isso `plano` roda em `ask` — o que define que é um plano é o enunciado, não a flag.
+`-TimeoutMin N` sobrescreve o timeout; `0` desliga.
 
-O script valida o slug contra `agent --list-models` (cache 12h). Se o lineup
-mudou e o perfil aponta para um id morto, o despacho aborta **antes** da chamada
-cara, com instrução de atualizar a tabela.
+## Loop do pai
 
-## Portão de custo
+1. **Brief em arquivo**, em `<repo>/.delegacao/briefs/<rotulo>.md`, no molde do
+   template (~5 passos, ~10 arquivos, 1 camada). O worker não vê esta sessão.
+2. **Dispare em background**, com `-SoLog` e sem `-AoVivo`:
+   ```powershell
+   $d = "$env:USERPROFILE\.claude\skills\delegar-cursor\scripts\delegar-cursor.ps1"
+   & $d -Perfil implementar -Arquivo .delegacao/briefs/<rotulo>.md -Rotulo <rotulo> -SoLog
+   ```
+   O stdout é só o caminho do sidecar `*.handoff.md`. `-AoVivo` joga o stream
+   NDJSON (~50x o texto) no seu contexto.
+3. **Não polle.** Se o humano quiser acompanhar:
+   `Get-Content -Wait <repo>\.delegacao\logs\<arquivo>.md.live`
+4. **Leia só o sidecar.** O `.md` completo entra na janela de 5h e anula a economia.
+5. **Decida pela tabela "Sidecar → ação"**, com a evidência do sidecar, não com a
+   prosa do worker.
+6. **Credite o executor** ao falar com o humano, com o frontmatter do sidecar:
+   `perfil=implementar modelo=cursor-grok-4.6-high pool=abrangente`. Quem
+   analisou ou editou foi esse modelo; "implementei" sem nomeá-lo é crédito
+   errado. Sem `modelo:` → diga o perfil e que o worker foi o Cursor CLI.
 
-Premium exige `-Premium` explícito — sem ele o script aborta **antes de qualquer
-chamada**, custo zero. A classificação é allowlist de prefixo, então **modelo
-desconhecido é tratado como premium** (falha segura): modelo novo e caro nasce
-bloqueado em vez de vazar.
+**Um writer por conjunto de paths** no mesmo checkout. Paths disjuntos (ex.
+`crates/` vs `apps/client`) podem rodar em paralelo; sobrepostos, serialize.
 
-## Regra de escalonamento
+## Sidecar → ação
 
-Não escale por palpite. O gatilho é evidência:
+| Sidecar | Ação |
+|---|---|
+| `saida: 0`, `status: DONE`; na escrita, `Arquivos tocados` bate com `## Evidencia git` | aceitar |
+| `saida: 0`, `status: DONE_WITH_CONCERNS` | ler `Pendente` e `## Verificacao`. Build/teste não rodou → **não aceitar**; `-Continuar` pedindo só a verificação |
+| `saida: 2`, `timeout: sim` | `git status` antes de `-Continuar`: pode haver edição pela metade |
+| `saida: 2` com `status: BLOCKED`/`NEEDS_CONTEXT`, `Bloqueios` preenchido ou HANDOFF ausente | `-Continuar` curto no mesmo `-Rotulo`; se high falhou com o recorte certo, subir a escada |
+| `saida: 1` | o CLI quebrou: ler `## STDERR` no sidecar |
 
-> Rode no pool abrangente primeiro — e ele já roda no teto de esforço, então um
-> run que falha ali falhou com a melhor tentativa disponível, não com uma versão
-> economizada. Follow-up no **mesmo** worker: `-Continuar`. Só escale para
-> premium quando o sidecar voltar com `Bloqueios` preenchido (exit 2), ou quando
-> a revisão reprovar a saída. Escalação premium é **run novo**, não `--resume`.
+## Escada de escalonamento
 
-`-Continuar` lê `sessao:` no log mais recente daquele `-Rotulo`. Logs antigos
-sem esse campo não retomam — aí é run novo.
+O gatilho é evidência (tabela acima, ou revisão reprovando a saída), nunca
+palpite. Não é automatizado de propósito: escalar em cima de um sinal
+auto-declarado pelo modelo queima cota.
 
-Isso é o que torna a regra honesta: se o default fosse esforço baixo, um bloqueio
-não significaria "precisa de premium", significaria "precisa de mais esforço".
+1. **high** (default de todos os perfis Grok). Follow-up: `-Continuar` no mesmo `-Rotulo`.
+2. **`-Teto`** (xhigh, ainda abrangente): **run novo**, rótulo novo. O pai
+   decide. Só perfis Grok (`varredura`, `analise`, `plano`, `implementar`).
+3. **`-Premium`** (`critico` ou `debug`): **run novo**, e só com OK do humano.
 
-Deliberadamente **não automatizado**: escalonamento automático em cima de um
-sinal auto-declarado pelo próprio modelo é uma bomba de gastar cota. O
-`-Premium` passa por um humano.
+`--resume` não troca de modelo: `-Teto` e `-Premium` nunca vão com `-Continuar`
+(o script aborta `-Teto` + `-Continuar`). `-Continuar` exige `sessao:` no log
+anterior daquele rótulo; sem isso é run novo.
+
+**Portão de custo** — aborta antes de qualquer chamada, custo zero:
+
+- Abrangente é allowlist: `composer-2.5`, `cursor-grok-4.6-high`,
+  `cursor-grok-4.6-xhigh`. Qualquer outro slug é premium e exige `-Premium`.
+- Slug `-fast` e `auto` abortam sempre, mesmo com `-Premium`.
+- Slug ausente de `agent --list-models` aborta: atualize a tabela de perfis no script.
 
 ## Contrato de handoff
 
-Todo despacho injeta um preâmbulo que:
+O script injeta um preâmbulo em todo despacho. **Não repita isto no brief:**
 
-1. Manda ler **todos** os `CLAUDE.md` / `AGENTS.md` / `.cursorrules` da raiz do
-   repo alvo que existirem — inclusive as regras de encoding legado.
-2. Proíbe `git add` / `commit` / `push` / `checkout` / `reset` e servidor que
-   não termina.
-3. Manda **parar e declarar `Bloqueios`** em vez de entregar trabalho incerto.
-4. Exige a seção final:
+- ler todos os `CLAUDE.md` / `AGENTS.md` / `.cursorrules` da raiz do repo;
+- ler só o que o brief lista em Arquivos no escopo (glob / `**` vira `Bloqueios`);
+- sem `git add/commit/push/checkout/reset/clean` e sem servidor que não termina;
+- rodar a verificação do brief neste run; shell recusado → `BLOCKED`, nunca
+  "fica para o humano";
+- parar e declarar `Bloqueios` em vez de entregar trabalho incerto; nits vão em `Pendente`;
+- encerrar com:
 
 ```
 ## HANDOFF
@@ -174,115 +133,46 @@ Todo despacho injeta um preâmbulo que:
 - <comando que o worker rodou → exit N, ou 'nenhum'>
 ```
 
-Nits vão em `Pendente` com `DONE_WITH_CONCERNS`, não em `Bloqueios`.
+O sidecar traz esse bloco, o frontmatter (`perfil`, `modelo`, `pool`,
+`duracao_s`, `tokens_in`, `tokens_out`, `cache_read`, `sessao`, `saida`,
+`status`, `timeout`, `verificacao`, `bloqueios`) e, nos perfis de escrita,
+`## Evidencia git` (`git status --short` e `git diff --stat` medidos depois do
+run). Run quebrado grava o sidecar mesmo assim, com `erro: sim` e `## STDERR`.
 
-O script **não acredita só nisso**. Depois do run ele grava um sidecar
-`*.handoff.md` com o bloco HANDOFF +, nos perfis de escrita, `git status --short`
-e `git diff --stat` medidos no checkout. Códigos:
+## Exemplos
 
-| Exit | Significado |
-|---|---|
-| 0 | HANDOFF presente, Bloqueios vazio/nenhum, CLI ok (`DONE` ou `DONE_WITH_CONCERNS`) |
-| 1 | CLI/run quebrou |
-| 2 | o pai decide: HANDOFF ausente, Bloqueios, BLOCKED/NEEDS_CONTEXT, ou TIMEOUT |
-
-Status ausente cai na regra antiga (só Bloqueios) — não vira 2 por ausência.
-TIMEOUT reusa 2 (`timeout: sim` no frontmatter), não cria código 3.
-
-O pai lê o sidecar. O `.md` completo é trilha para o humano. Ao resumir o
-run, o pai nomeia o `modelo:` do frontmatter — não fala como se tivesse
-escrito o diff.
-
-## Uso
+Com `$d` do passo 2:
 
 ```powershell
-$d = "$env:USERPROFILE\.claude\skills\delegar-cursor\scripts\delegar-cursor.ps1"
+# follow-up no mesmo worker (curto; nao reenvie o brief)
+& $d -Perfil implementar -Continuar -Rotulo fase01 -Tarefa "O HANDOFF pediu o teste de mapa. So isso." -SoLog
 
-# análise read-only no repo atual
-& $d -Perfil analise -Tarefa "Compare os docs de arquitetura em docs/"
+# teto depois de high falhar: run novo, rotulo novo
+& $d -Perfil implementar -Teto -Arquivo .delegacao/briefs/fase-01.md -Rotulo fase01-teto -SoLog
 
-# implementação com raciocínio, brief versionado
-& $d -Repo "C:\dev\projeto" -Perfil implementar -Arquivo .delegacao/briefs/fase-01.md -Rotulo fase01 -SoLog
+# premium com OK do humano: run novo, brief = sidecar anterior
+& $d -Perfil critico -Premium -Arquivo .delegacao/logs/<sidecar-anterior>.handoff.md -Rotulo fase01-rev -SoLog
 
-# follow-up no mesmo worker (enunciado curto; nao reenvie o brief)
-& $d -Perfil implementar -Continuar -Rotulo fase01 -Tarefa "O HANDOFF pediu o teste de mapa. So isso."
+# analise inline em outro repo
+& $d -Repo "C:\dev\projeto" -Perfil analise -Tarefa "Compare os docs de arquitetura em docs/" -SoLog
 
-# volume mecânico com spec já decidida
-& $d -Perfil lote -Tarefa "Renomeie X para Y em todos os modulos de src/"
-
-# diagnostico (nao despacha, nao gasta cota)
-& $d -Doctor -Repo "C:\dev\projeto"
-
-# acompanhando a resposta se formar no terminal (humano)
-& $d -Perfil analise -AoVivo -Tarefa "Audite o mapa de tags"
-
-# escalonamento consciente, APOS bloqueio real — run novo, nao -Continuar
-& $d -Perfil critico -Premium -Arquivo .delegacao/logs/<sidecar-anterior>.handoff.md -Rotulo fase01-rev
+# volume mecanico com spec pronta
+& $d -Perfil lote -Tarefa "Renomeie X para Y em todos os modulos de src/" -SoLog
 ```
 
-Pasta:
+## Repo novo
 
-| Caminho | Git | Papel |
-|---|---|---|
-| `.delegacao/briefs/` | versionado | enunciados do pai |
-| `.delegacao/logs/` | gitignored | `*.md` completo, `*.handoff.md`, `.live` durante o run |
+Rode `& $d -Doctor -Repo <repo>` primeiro: checa auth, slugs, `cli.json`,
+gitignore e `.live` órfão. Para corrigir:
 
-O sidecar traz `pool:`, `modelo:`, `duracao_s:`, `tokens_*`, `sessao:`, `saida:`,
-`status:`, `timeout:`, `verificacao:`, `bloqueios:`. Se o run falhar, o sidecar é
-gravado mesmo assim (`erro: sim` + `## STDERR`).
+1. `agent status` (auth, uma vez por máquina). CLI ausente: ver README.
+2. `<repo>/.cursor/cli.json` a partir de `referencia/cli-json-template.windows.json`
+   (Unix: `cli-json-template.json`). Sem ele, `lote`/`implementar` escrevem mas
+   não se verificam.
+3. `referencia/gitignore-snippet`: `.delegacao/logs/` ignorado,
+   `.delegacao/briefs/` versionado. Não ignore `.delegacao/` inteira.
 
-## Saída parcial (streaming)
-
-O despacho roda com `stream-json --stream-partial-output`, então a resposta chega
-em fragmentos.
-
-- Fragmentos de texto e chamadas de ferramenta vão ao vivo para
-  `<log>.md.live`. Acompanhe com `Get-Content -Wait`. O `.live` some quando o
-  `.md` definitivo é gravado — se sobrar um, o run foi interrompido.
-- `-AoVivo` ecoa no console (raciocínio em cinza, ferramentas em ciano).
-
-A trilha de ferramentas é o progresso real num run de escrita:
-
-```
-Vou ler `sub/dados.txt` e gerar `sub/dados_ord.txt` ordenado.
-
-  > read sub/dados.txt
-  > edit sub/dados_ord.txt
-Criei `sub/dados_ord.txt` com as linhas de Z para A.
-```
-
-**`-AoVivo` é opt-in de propósito.** Quando quem despacha é um agente, o console
-vira contexto: o NDJSON amplifica o texto em ~50x (medido: 21.375 bytes de
-eventos para 403 bytes de resposta), e a saída de uma ferramenta só chega ao
-agente quando o processo **termina**. Quem ganha com o eco é o humano no
-terminal.
-
-O par que funciona: o agente despacha em background sem `-AoVivo`; o humano
-acompanha o `.live`; o pai lê o sidecar.
-
-## Preparar um repo novo
-
-1. Autenticação: `agent status` (uma vez por máquina).
-2. Permissões em `<repo>/.cursor/cli.json` — copie
-   `referencia/cli-json-template.json` (Unix) ou
-   `referencia/cli-json-template.windows.json` (Windows, sem `find.exe`). Ajuste
-   ao stack. Sem isso, `lote`/`implementar` escrevem mas não se verificam; o
-   script avisa.
-3. `.delegacao/logs/` no `.gitignore`; `.delegacao/briefs/` versionado. Copie
-   `referencia/gitignore-snippet`. Não ignore a pasta `.delegacao/` inteira.
-
-`deny` tem precedência sobre `allow`. Em `approvalMode: allowlist` o CLI casa o
-**primeiro token**: `.\scripts\build\build-delphi.ps1` não passa só com
-`Shell(msbuild*)`. Inclua `Shell(*build-delphi.ps1*)` e `Shell(powershell*)`.
-Nunca use `--yolo` em repo com scripts de deploy ou empacotamento.
-`git add`/`commit`/`push` e servidores (`npm run dev`) ficam no deny de
-propósito: o worker não fecha commit nem deixa processo no ar.
-
-## Instalação do CLI (se faltar)
-
-```powershell
-irm 'https://cursor.com/install?win32=true' | iex
-```
-
-Binário em `%LOCALAPPDATA%\cursor-agent\agent.cmd`. Em `-p` o Cursor exige
-`--trust` a cada execução (não persiste) — o script já passa.
+No `cli.json`, `deny` vence `allow` e o allowlist casa o **primeiro token** do
+comando: script `.ps1` precisa de `Shell(*nome.ps1*)` e `Shell(powershell*)`.
+Mantenha `git add/commit/push` e servidores no deny. Nunca `--yolo` em repo com
+scripts de deploy ou empacotamento.

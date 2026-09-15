@@ -11,8 +11,11 @@ do HANDOFF). Duplicar instrucao incha o enunciado e o worker perde o sinal.
 
 Um brief cabe quando tem no maximo ~5 passos, ~10 arquivos e **uma** camada
 (ex. so `crates/` ou so `apps/client`). Se nao cabe, quebre em fases e
-delegue so a fase 1. Dois writers no mesmo checkout nao: paths disjuntos ou
-serialize.
+delegue so a fase 1.
+
+Nao peca para mapear o repositorio. Liste os arquivos. Se passar de ~10
+paths, quebre a fase. O worker so le o que estiver em Arquivos no escopo;
+glob / `**` / busca no repo inteiro vira Bloqueios, nao exploracao.
 
 ## Secoes
 
@@ -32,7 +35,8 @@ build, diff). Sem "ficar bom" / "seguir o padrao".
 
 ### Arquivos no escopo
 
-O que pode mudar. Fora disto, nao tocar.
+Lista fechada. O que pode ler e o que pode mudar. Fora disto, nao tocar
+e nao vasculhar o restante do repo.
 
 ### Como verificar
 
@@ -47,4 +51,3 @@ vem de falta disto. Exemplos tipicos:
 - nao mexer em lockfile
 - nao renomear API publica
 - nao "corrigir" falha de teste que ja existia — reporte em Bloqueios
-- nao subir servidor / nao commitar

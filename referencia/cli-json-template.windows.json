@@ -1,6 +1,7 @@
 {
   "permissions": {
     "allow": [
+      "Mcp(sala:*)",
       "Shell(Get-ChildItem*)",
       "Shell(Get-Content*)",
       "Shell(Select-String*)",

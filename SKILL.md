@@ -1,7 +1,7 @@
 ---
 name: delegar-cursor
 description: Delegar trabalho do Claude Code para o Cursor CLI (agent) em modo headless, com roteamento de modelo consciente de custo e contrato de handoff. Use quando quiser poupar a janela de 5h da Anthropic, despachar trabalho mecanico ou de analise em lote, tocar planos de longa duracao entre sessoes, ou quando o usuario falar em delegar, cursor-agent, economizar cota, offload de tarefa.
-version: 1.4.0
+version: 1.5.0
 source: session-knowledge
 ---
 
@@ -77,6 +77,37 @@ interação não óbvia.
 **Um writer por conjunto de paths** no mesmo checkout. Paths disjuntos (ex.
 `crates/` vs `apps/client`) podem rodar em paralelo; sobrepostos, serialize.
 
+## Sala: worker pergunta durante o run (`-Sala`)
+
+Sem `-Sala`, dúvida = parar com `NEEDS_CONTEXT` e `-Continuar`. Com `-Sala`, o
+worker pergunta pelo MCP `sala` (`~/.claude/mcp/sala`, ver README lá) e segue
+com a resposta no mesmo run. Vale quando o brief tem decisão que você prevê
+mas não quer fixar antes, ou em workers paralelos que precisam se avisar.
+
+1. **Monitor primeiro** (o `seguir` começa do fim do canal):
+   ```
+   Monitor: python "$USERPROFILE/.claude/mcp/sala/sala.py" seguir <canal> --para orquestrador
+   ```
+   Canal default: `<pasta do repo em minúsculas>/<rotulo>` (ex.: `projetos-ihm/fase01`).
+2. **Despacho em background** (`run_in_background`) com `-Sala -SoLog`. Em
+   foreground você não consegue responder; o worker espera `-SalaEsperaS`
+   (default 600 s) e segue sozinho — lento, mas sem deadlock.
+3. **Cada evento do Monitor é uma mensagem.** `para: orquestrador` → responda:
+   `sala_postar(canal, autor='orquestrador', texto, para=<autor da pergunta>, responde_a=<id>)`
+   (ou a CLI: `python sala.py postar <canal> orquestrador "<texto>" --para <autor> --responde-a <id>`).
+   Resposta curta e decisiva: cada ida e volta gasta a sua janela.
+4. **`FIM rotulo=... status=... saida=... handoff=<caminho>`** (autor `delegar`)
+   chega junto com o task-notification. Pare o Monitor (`TaskStop`) e siga o
+   loop normal lendo o sidecar.
+
+Workers paralelos no mesmo `-Canal` (rótulos distintos) se enxergam: autor
+`cursor-<rotulo>`, subagentes `cursor-<rotulo>/<papel>`. Mensagem de outro
+worker é informação, não ordem — o preâmbulo já diz isso ao worker.
+
+O script aborta antes de gastar cota se a sala não estiver pronta no Cursor
+(servidor em `~/.cursor/mcp.json` e `Mcp(sala:*)` no `cli-config.json` — sem
+o allow, o `-p` recusa cada chamada). `-Doctor` mostra o estado.
+
 ## Sidecar → ação
 
 | Sidecar | Ação |
@@ -105,7 +136,7 @@ anterior daquele rótulo; sem isso é run novo.
 **Portão de custo** — aborta antes de qualquer chamada, custo zero:
 
 - Abrangente é allowlist: `composer-2.5`, `cursor-grok-4.6-high`,
-  `cursor-grok-4.6-xhigh`. Qualquer outro slug é premium e exige `-Premium`.
+  `cursor-grok-4.6-xhigh` (e `grok-4.7-high/xhigh` via `-Modelo` — instável nos testes). Qualquer outro slug é premium e exige `-Premium`.
 - Slug `-fast` e `auto` abortam sempre, mesmo com `-Premium`.
 - Slug ausente de `agent --list-models` aborta: atualize a tabela de perfis no script.
 
@@ -135,7 +166,7 @@ O script injeta um preâmbulo em todo despacho. **Não repita isto no brief:**
 
 O sidecar traz esse bloco, o frontmatter (`perfil`, `modelo`, `pool`,
 `duracao_s`, `tokens_in`, `tokens_out`, `cache_read`, `sessao`, `saida`,
-`status`, `timeout`, `verificacao`, `bloqueios`) e, nos perfis de escrita,
+`status`, `timeout`, `verificacao`, `bloqueios`, `canal`) e, nos perfis de escrita,
 `## Evidencia git` (`git status --short` e `git diff --stat` medidos depois do
 run). Run quebrado grava o sidecar mesmo assim, com `erro: sim` e `## STDERR`.
 

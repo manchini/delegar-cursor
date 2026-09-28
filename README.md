@@ -94,18 +94,18 @@ A cota da Cursor não é uniforme:
 
 | Pool | Modelos | Uso |
 |---|---|---|
-| **abrangente** | `composer-2.5`, `cursor-grok-4.6-high`, `cursor-grok-4.6-xhigh` | allowlist (o default) |
+| **abrangente** | `composer-2.5`, `cursor-grok-4.6-high`, `cursor-grok-4.6-xhigh`, `grok-4.7-high/xhigh` (instável, só via `-Modelo`) | allowlist (o default) |
 | **premium** | opus, Codex, GPT-5.x, Sonnet, Fable | cota paga; exige `-Premium` |
 
 Preço por token no abrangente é o mesmo; tokens por tarefa sobem com o esforço. O default é **high**. `xhigh` é `-Teto` (run novo). Fast e `auto` são abortados. Modelo fora da allowlist é premium (falha segura).
 
 | Perfil | Modelo | Pool | Acesso | Para quê |
 |---|---|---|---|---|
-| `varredura` | grok-4.6-high | abrangente | read-only | trivial e com pressa |
-| `analise` | grok-4.6-high | abrangente | read-only | entender, comparar, auditar |
-| `plano` | grok-4.6-high | abrangente | read-only | design e fases |
+| `varredura` | cursor-grok-4.6-high | abrangente | read-only | trivial e com pressa |
+| `analise` | cursor-grok-4.6-high | abrangente | read-only | entender, comparar, auditar |
+| `plano` | cursor-grok-4.6-high | abrangente | read-only | design e fases |
 | `lote` | composer-2.5 | abrangente | escrita | volume mecânico |
-| `implementar` | grok-4.6-high | abrangente | escrita | implementação com raciocínio |
+| `implementar` | cursor-grok-4.6-high | abrangente | escrita | implementação com raciocínio |
 | `critico` | claude-opus-5-thinking-high | premium | read-only | revisão de alto impacto |
 | `debug` | gpt-5.3-codex-high | premium | escrita | bug que o abrangente não resolveu |
 

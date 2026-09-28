@@ -1,6 +1,7 @@
 {
   "permissions": {
     "allow": [
+      "Mcp(sala:*)",
       "Shell(ls)",
       "Shell(cat)",
       "Shell(head)",

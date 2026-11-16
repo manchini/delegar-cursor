@@ -1,14 +1,16 @@
 ---
 name: delegar-cursor
 description: Delegar trabalho do Claude Code para o Cursor CLI (agent) em modo headless, com roteamento de modelo consciente de custo e contrato de handoff. Use quando quiser poupar a janela de 5h da Anthropic, despachar trabalho mecanico ou de analise em lote, tocar planos de longa duracao entre sessoes, ou quando o usuario falar em delegar, cursor-agent, economizar cota, offload de tarefa.
-version: 1.5.0
+version: 1.6.0
 source: session-knowledge
 ---
 
 # Delegar ao Cursor CLI
 
 Despacha tarefas para o `cursor-agent` headless. O trabalho roda **na cota da
-Cursor** e preserva a janela de 5h da Anthropic.
+Cursor** e preserva a janela de 5h da Anthropic. Exceção automática: quando a
+cota da Anthropic está para expirar sem uso, o mesmo brief roda num worker
+`claude -p` (ver "Portão de janela").
 
 **Você é o pai: Claude Code, Opus, thinking low.** Recorta, escreve o brief,
 lê o sidecar de HANDOFF e decide. Não implementa. Thinking medium só quando o
@@ -53,6 +55,49 @@ interação não óbvia.
 
 `-TimeoutMin N` sobrescreve o timeout; `0` desliga.
 
+## Portão de janela (`-Executor`)
+
+Com `-Executor auto` (default), antes de despachar o script lê a janela de 5h
+e os baldes semanais da Anthropic (cache de 120 s) e decide quem executa.
+Você não precisa fazer nada: a decisão sai numa linha `[delegar] janela: ...`
+e no frontmatter do sidecar (`executor`, `janela_*`).
+
+| Condição (nesta ordem) | Executor |
+|---|---|
+| Sem leitura, leitura inválida ou reset no passado | cursor |
+| Semana (7d) ≥ 90% | cursor |
+| Sobra da janela de 5h < 25% | cursor |
+| Janela de 5h vira em ≤ 60 min | **claude** |
+| Semana vira em ≤ 24 h e ainda sobra ≥ 20% dela | **claude** |
+| Qualquer outra | cursor |
+
+Modelo do worker claude: `haiku` em `lote`/`varredura` ou se o Sonnet semanal
+está ≥ 80%; `opus` em `critico` (se o Opus semanal está ≥ 80%, fica no
+Cursor); `sonnet` nos demais. São modelos **do Claude Code**, na assinatura
+Anthropic — não o Sonnet/Opus da Cursor, que é pool premium.
+
+- Não é consultado com `-Modelo`, `-Teto`, `-Sala` nem no perfil `debug`.
+- `critico` continua exigindo `-Premium` (OK do humano), mas é consultado: o
+  mesmo Opus sai da assinatura em vez do pool pago.
+- `-Continuar` segue o executor do run anterior do rótulo.
+- `-Executor cursor` ou `-Executor claude` força um lado (`claude` aceita
+  `-Modelo sonnet|haiku|opus`).
+- `& $d -Janela [-Perfil x]` mostra a leitura e a decisão sem despachar.
+- O worker claude roda sem MCP e sem o histórico desta sessão: o brief
+  continua tendo que ser autocontido. O conjunto de ferramentas é mínimo de
+  propósito (`--tools`): cada turno relê o contexto base, e sem a flag ele é
+  ~30 mil tokens contra ~9 mil (leitura) ou ~13 mil (escrita). Leitura: só
+  `Read/Grep/Glob`. Escrita: `Read/Grep/Glob/Edit/Write/Bash` em
+  `acceptEdits`, com `git add/commit/push/checkout/reset/clean` negados; Bash
+  de verificação precisa estar em `permissions.allow` do
+  `<repo>/.claude/settings.json`.
+- Pré-requisito: CLI `claude` logado (`claude auth login`). O login do app
+  desktop não serve ao CLI. Sem ele a leitura falha e tudo fica no Cursor;
+  `-Doctor` avisa.
+
+Trocar o modelo **desta** sessão não entra aqui: reescreve o prompt cache e a
+janela de 5h é a mesma para todos os modelos.
+
 ## Loop do pai
 
 1. **Brief em arquivo**, em `<repo>/.delegacao/briefs/<rotulo>.md`, no molde do
@@ -73,6 +118,8 @@ interação não óbvia.
    `perfil=implementar modelo=cursor-grok-4.6-high pool=abrangente`. Quem
    analisou ou editou foi esse modelo; "implementei" sem nomeá-lo é crédito
    errado. Sem `modelo:` → diga o perfil e que o worker foi o Cursor CLI.
+   Com `executor: claude`, credite `executor=claude modelo=sonnet` (worker
+   `claude -p`, não você).
 
 **Um writer por conjunto de paths** no mesmo checkout. Paths disjuntos (ex.
 `crates/` vs `apps/client`) podem rodar em paralelo; sobrepostos, serialize.
@@ -129,6 +176,9 @@ auto-declarado pelo modelo queima cota.
    decide. Só perfis Grok (`varredura`, `analise`, `plano`, `implementar`).
 3. **`-Premium`** (`critico` ou `debug`): **run novo**, e só com OK do humano.
 
+`grok-4.7-xhigh` não é degrau: mesmo pool, ~2–2,5× tokens por tarefa e sem
+ganho em código sobre o 4.6. Depois de `-Teto` falhar, o próximo passo é `-Premium`.
+
 `--resume` não troca de modelo: `-Teto` e `-Premium` nunca vão com `-Continuar`
 (o script aborta `-Teto` + `-Continuar`). `-Continuar` exige `sessao:` no log
 anterior daquele rótulo; sem isso é run novo.
@@ -136,7 +186,10 @@ anterior daquele rótulo; sem isso é run novo.
 **Portão de custo** — aborta antes de qualquer chamada, custo zero:
 
 - Abrangente é allowlist: `composer-2.5`, `cursor-grok-4.6-high`,
-  `cursor-grok-4.6-xhigh` (e `grok-4.7-high/xhigh` via `-Modelo` — instável nos testes). Qualquer outro slug é premium e exige `-Premium`.
+  `cursor-grok-4.6-xhigh` (e `grok-4.7-high/xhigh` só via `-Modelo`: ~2–2,5×
+  tokens por tarefa, para texto longo ou brief com decisões a respeitar; o
+  script avisa e grava `aviso_custo: sim`). Qualquer outro slug é premium e
+  exige `-Premium`.
 - Slug `-fast` e `auto` abortam sempre, mesmo com `-Premium`.
 - Slug ausente de `agent --list-models` aborta: atualize a tabela de perfis no script.
 
@@ -164,9 +217,10 @@ O script injeta um preâmbulo em todo despacho. **Não repita isto no brief:**
 - <comando que o worker rodou → exit N, ou 'nenhum'>
 ```
 
-O sidecar traz esse bloco, o frontmatter (`perfil`, `modelo`, `pool`,
+O sidecar traz esse bloco, o frontmatter (`perfil`, `executor`, `modelo`, `pool`,
 `duracao_s`, `tokens_in`, `tokens_out`, `cache_read`, `sessao`, `saida`,
-`status`, `timeout`, `verificacao`, `bloqueios`, `canal`) e, nos perfis de escrita,
+`status`, `timeout`, `verificacao`, `bloqueios`, `canal`, `aviso_custo`,
+`janela_falta_min`, `janela_sobra_pct`, `janela_motivo`) e, nos perfis de escrita,
 `## Evidencia git` (`git status --short` e `git diff --stat` medidos depois do
 run). Run quebrado grava o sidecar mesmo assim, com `erro: sim` e `## STDERR`.
 

@@ -8,8 +8,20 @@
   Cliente principal: Claude Code (Opus, thinking low) como orquestrador.
 
   POOLS (conta Pro+):
-    abrangente : composer-2.5, cursor-grok-4.6-high/xhigh, grok-4.7-high/xhigh (instavel, so via -Modelo)
+    abrangente : composer-2.5, cursor-grok-4.6-high/xhigh, grok-4.7-high/xhigh
+                 (4.7: ~2-2,5x tokens por tarefa; so via -Modelo, com aviso)
     premium    : opus-5, codex-5.3, gpt-5.6, sonnet-5, fable-5 -> cota paga
+
+  PORTAO DE JANELA (-Executor auto, o default):
+    Antes do despacho o script le a janela de 5h da Anthropic (endpoint de
+    uso, cache de 120 s). Se ela esta perto de virar e ainda sobra cota, o
+    mesmo brief roda num worker 'claude -p' (sonnet/haiku do Claude Code, nao
+    o Sonnet premium da Cursor) em vez de ir ao Cursor: a sobra expiraria sem
+    uso. Sem leitura confiavel fica no Cursor. Limiares e regra em
+    janela-claude.ps1. Nao e consultado com -Modelo, -Teto, -Sala nem no
+    perfil debug; -Continuar segue o executor do log anterior do rotulo.
+    critico (com -Premium) e consultado: o mesmo Opus sai da assinatura
+    Anthropic via 'claude -p --model opus' em vez do pool pago da Cursor.
 
   O CLI da Cursor NAO expoe comando de quota agregada (verificado em --help e
   about) - nao da para perguntar "quanto sobrou do mes". Mas com
@@ -65,8 +77,20 @@
   Libera modelo do pool pago. Obrigatorio para -Perfil critico/debug ou
   -Modelo fora da allowlist abrangente.
 
+.PARAMETER Executor
+  auto   : (default) o portao de janela decide entre cursor e claude.
+  cursor : sempre Cursor, sem ler a janela.
+  claude : sempre worker 'claude -p'. -Modelo aceita sonnet, haiku ou opus
+           (default: haiku em lote/varredura, opus em critico, sonnet nos
+           demais). Nao combina com -Premium, -Teto, -Sala nem com debug.
+
+.PARAMETER Janela
+  Imprime a leitura da janela de 5h e a decisao do portao para o -Perfil.
+  Nao despacha. Sai 0 com leitura, 1 sem.
+
 .PARAMETER Continuar
-  Retoma a sessao mais recente com o mesmo -Rotulo (frontmatter sessao:).
+  Retoma a sessao mais recente com o mesmo -Rotulo (frontmatter sessao:),
+  no executor que a criou (frontmatter executor:).
   O enunciado deve ser o follow-up curto, nao o brief original.
 
 .PARAMETER Sessao
@@ -130,6 +154,12 @@ param(
     [Parameter(ParameterSetName = 'Doctor', Mandatory = $true)]
     [switch] $Doctor,
 
+    [Parameter(ParameterSetName = 'Janela', Mandatory = $true)]
+    [switch] $Janela,
+
+    [ValidateSet('auto', 'cursor', 'claude')]
+    [string] $Executor = 'auto',
+
     [string] $Repo,
 
     [ValidateSet('varredura', 'analise', 'plano', 'lote', 'implementar', 'critico', 'debug')]
@@ -171,21 +201,26 @@ $ErrorActionPreference = 'Stop'
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $scriptDir 'handoff-parse.ps1')
+. (Join-Path $scriptDir 'janela-claude.ps1')
 
 # --- tabela de roteamento ----------------------------------------------------
 # Preco por token no abrangente e o mesmo; tokens por tarefa sobem com o
 # esforco. Default = high. xhigh so com -Teto (run novo).
+# Slug Grok dos perfis num lugar so: trocar de versao e mudar esta linha.
+# 4.6 e nao 4.7 de proposito: mesmo preco por token, mas o 4.7 gasta ~2-2,5x
+# tokens por tarefa e cacheia pior, sem ganho em codigo (relatos set-nov/2026).
+$grokPadrao = 'cursor-grok-4.6-high'
 $rotas = @{
-    'varredura'    = @{ modelo = 'cursor-grok-4.6-high';        acesso = 'ask'   }
-    'analise'      = @{ modelo = 'cursor-grok-4.6-high';        acesso = 'ask'   }
+    'varredura'    = @{ modelo = $grokPadrao;                   acesso = 'ask'   }
+    'analise'      = @{ modelo = $grokPadrao;                   acesso = 'ask'   }
     # NAO use acesso='plan' aqui: --mode plan e feito para a TUI interativa
     # (o plano vai para aprovacao na interface) e em -p headless nao emite NADA
     # no stdout - verificado, 232s de run com saida vazia. Rascunho de plano e
     # analise read-only que devolve markdown; quem define que e plano e o
     # enunciado, nao a flag.
-    'plano'        = @{ modelo = 'cursor-grok-4.6-high';        acesso = 'ask'   }
+    'plano'        = @{ modelo = $grokPadrao;                   acesso = 'ask'   }
     'lote'         = @{ modelo = 'composer-2.5';                acesso = 'write' }
-    'implementar'  = @{ modelo = 'cursor-grok-4.6-high';        acesso = 'write' }
+    'implementar'  = @{ modelo = $grokPadrao;                   acesso = 'write' }
     'critico'      = @{ modelo = 'claude-opus-5-thinking-high'; acesso = 'ask'   }
     'debug'        = @{ modelo = 'gpt-5.3-codex-high';          acesso = 'write' }
 }
@@ -209,6 +244,8 @@ $timeoutPadrao = @{
 }
 
 if ($TimeoutMin -lt -1) { throw '-TimeoutMin deve ser -1 (default), 0 (desligado) ou um inteiro positivo.' }
+
+if ($Janela) { exit (Show-Janela $Perfil) }
 
 function Get-Pool([string] $m) {
     if ($abrangentes -contains $m) { return 'abrangente' }
@@ -236,7 +273,21 @@ function Test-SlugProibido([string] $m) {
 $rota = $null
 $acesso = $null
 $pool = $null
-if (-not $Doctor) {
+# $Executor e o pedido (auto|cursor|claude); $executorEfetivo e quem roda.
+$executorEfetivo = 'cursor'
+$modeloExplicito = [bool] $Modelo
+$avisoCusto = $false
+$decJanela = $null
+if (-not $Doctor -and $Executor -eq 'claude') {
+    $acesso = $rotas[$Perfil].acesso
+    if ($Premium -or $Teto -or $Sala) { throw '-Executor claude nao combina com -Premium, -Teto nem -Sala (sao do Cursor).' }
+    # debug existe para trocar de fornecedor depois de o Grok falhar: nao ha equivalente no claude.
+    if ($Perfil -eq 'debug') { throw "-Executor claude nao atende o perfil 'debug' (outro fornecedor, de proposito). Use o Cursor com -Premium." }
+    if ($Modelo -and ($JanelaModelosClaude -notcontains $Modelo)) {
+        throw "-Executor claude aceita -Modelo $($JanelaModelosClaude -join ' ou '). Recebido: '$Modelo'."
+    }
+    $executorEfetivo = 'claude'
+} elseif (-not $Doctor) {
     $rota = $rotas[$Perfil]
     if (-not $Modelo) { $Modelo = $rota.modelo }
     $acesso = $rota.acesso
@@ -271,13 +322,14 @@ if (-not $Doctor) {
         Write-Host ''
         throw 'Uso de modelo premium exige -Premium explicito.'
     }
+
+    # Mesmo pool, conta maior: nao bloqueia, mas nao passa em silencio.
+    $avisoCusto = [bool] ($Modelo -match '^grok-4\.7-')
 }
 
-# --- binario -----------------------------------------------------------------
+# --- binario (a checagem fica depois do portao de janela: o executor decide) --
 $agentExe = Join-Path $env:LOCALAPPDATA 'cursor-agent\agent.cmd'
-if (-not (Test-Path $agentExe)) {
-    throw "Cursor CLI nao encontrado em $agentExe. Instale com: irm 'https://cursor.com/install?win32=true' | iex"
-}
+$claudeExe = $null
 
 # --- raiz do repo (antes da validacao lenta de slug e do --resume) -----------
 if ($Repo) {
@@ -288,6 +340,22 @@ if ($Repo) {
     if (-not $repoRaiz) { $repoRaiz = (Get-Location).Path }
 }
 $repoRaiz = $repoRaiz -replace '/', '\'
+
+# Expande nomes 8.3 (FERNAN~1.SOU -> fernando.souza). O claude -p so aceita
+# edicao automatica dentro do cwd e compara caminhos por texto: com o cwd em
+# nome curto toda escrita e recusada (verificado 2026-11-16).
+function ConvertTo-CaminhoLongo([string] $caminho) {
+    if ($caminho -notmatch '~') { return $caminho }
+    $partes = $caminho.TrimEnd('\').Split('\')
+    $atual = $partes[0] + '\'
+    for ($i = 1; $i -lt $partes.Count; $i++) {
+        $real = @([System.IO.DirectoryInfo]::new($atual).GetFileSystemInfos($partes[$i]))
+        if ($real.Count -ne 1) { return $caminho }
+        $atual = $real[0].FullName
+    }
+    return $atual
+}
+$repoRaiz = ConvertTo-CaminhoLongo $repoRaiz
 if (-not $DirLog) { $DirLog = Join-Path $repoRaiz '.delegacao\logs' }
 
 # --- sala (canal MCP entre agentes) ------------------------------------------
@@ -351,12 +419,15 @@ function Get-SessaoAnterior {
             Where-Object { $_.Name -notlike '*.handoff.md' -and $_.Name -notlike '*.live' } |
             Sort-Object Name -Descending
         foreach ($f in @($cands)) {
-            $head = Get-Content -Path $f.FullName -TotalCount 30 -Encoding UTF8 -ErrorAction SilentlyContinue
+            $head = Get-Content -Path $f.FullName -TotalCount 40 -Encoding UTF8 -ErrorAction SilentlyContinue
+            # Log anterior a 1.6 nao tem 'executor:' - era sempre Cursor.
+            $ant = @{ sessao = $null; executor = 'cursor'; modelo = $null }
             foreach ($linha in @($head)) {
-                if ($linha -match '^sessao:\s*(\S+)\s*$' -and $Matches[1] -and $Matches[1] -ne '') {
-                    return $Matches[1]
-                }
+                if ($linha -match '^sessao:\s*(\S+)\s*$') { $ant.sessao = $Matches[1] }
+                elseif ($linha -match '^executor:\s*(\S+)\s*$') { $ant.executor = $Matches[1] }
+                elseif ($linha -match '^modelo:\s*(\S+)\s*$') { $ant.modelo = $Matches[1] }
             }
+            if ($ant.sessao) { return $ant }
         }
     }
     return $null
@@ -370,10 +441,58 @@ if (-not $Doctor) {
         if ($Rotulo -eq 'tarefa') {
             Write-Host '[delegar] AVISO: -Continuar com -Rotulo default (tarefa) pode retomar a sessao errada.' -ForegroundColor Yellow
         }
-        $sessaoResume = Get-SessaoAnterior -Dirs @($DirLog, (Join-Path $repoRaiz '.delegacao\logs'), (Join-Path $repoRaiz '.delegacao')) -RotuloBusca $Rotulo
-        if (-not $sessaoResume) {
+        $anterior = Get-SessaoAnterior -Dirs @($DirLog, (Join-Path $repoRaiz '.delegacao\logs'), (Join-Path $repoRaiz '.delegacao')) -RotuloBusca $Rotulo
+        if (-not $anterior) {
             throw "Nenhuma sessao anterior com rotulo '$Rotulo' em $DirLog. Rode sem -Continuar primeiro."
         }
+        $sessaoResume = $anterior.sessao
+        # A sessao vive no CLI que a criou: --resume nao atravessa executor.
+        if ($Executor -ne 'auto' -and $Executor -ne $anterior.executor) {
+            throw "-Continuar: a sessao do rotulo '$Rotulo' e do executor '$($anterior.executor)', nao '$Executor'. Rode sem -Executor ou faca run novo."
+        }
+        if ($anterior.executor -eq 'claude') {
+            if ($Teto -or $Sala) { throw "-Continuar: a sessao do rotulo '$Rotulo' e do claude; -Teto e -Sala sao do Cursor." }
+            $executorEfetivo = 'claude'
+            if (-not $modeloExplicito) {
+                $Modelo = if ($JanelaModelosClaude -contains $anterior.modelo) { $anterior.modelo } else { $null }
+            } elseif ($JanelaModelosClaude -notcontains $Modelo) {
+                throw "-Continuar em sessao do claude aceita -Modelo $($JanelaModelosClaude -join ' ou ')."
+            }
+        }
+    }
+}
+
+# --- portao de janela --------------------------------------------------------
+# So decide em run novo com -Executor auto e sem escolha explicita de modelo
+# ou de recurso do Cursor. Sem leitura confiavel fica no Cursor.
+if (-not $Doctor) {
+    if ($Executor -eq 'auto' -and -not $sessaoResume) {
+        # critico e a excecao entre os premium: o mesmo Opus existe na assinatura
+        # Anthropic, entao vale consultar a janela antes de gastar o pool pago.
+        $fora = if ($modeloExplicito) { '-Modelo' }
+                elseif ($pool -eq 'premium' -and $Perfil -ne 'critico') { 'premium' }
+                elseif ($Teto) { '-Teto' }
+                elseif ($Sala) { '-Sala' }
+                else { $null }
+        if ($fora) {
+            Write-Host "[delegar] janela: nao consultada ($fora) -> cursor" -ForegroundColor DarkGray
+        } else {
+            $decJanela = Resolve-ExecutorJanela -Leitura (Get-LeituraJanela) -Agora (Get-Date) -Perfil $Perfil
+            $executorEfetivo = $decJanela.executor
+            $alvoJanela = if ($decJanela.executor -eq 'claude') { "claude/$($decJanela.modelo)" } else { 'cursor' }
+            $medida = if ($null -ne $decJanela.falta_min) { "falta=$($decJanela.falta_min)min sobra=$($decJanela.sobra_pct)% " } else { '' }
+            Write-Host "[delegar] janela: $medida-> $alvoJanela ($($decJanela.motivo))" -ForegroundColor Cyan
+            if ($executorEfetivo -eq 'claude') { $Modelo = $decJanela.modelo }
+        }
+    }
+
+    if ($executorEfetivo -eq 'claude') {
+        if (-not $Modelo) { $Modelo = Get-ModeloClaudePerfil $Perfil }
+        $pool = 'anthropic'
+        $claudeExe = Get-CaminhoClaude
+        if (-not $claudeExe) { throw 'claude CLI nao encontrado no PATH. Instale o Claude Code ou use -Executor cursor.' }
+    } elseif (-not (Test-Path $agentExe)) {
+        throw "Cursor CLI nao encontrado em $agentExe. Instale com: irm 'https://cursor.com/install?win32=true' | iex"
     }
 }
 
@@ -500,6 +619,24 @@ function Invoke-DelegarDoctor {
         Write-Host '  ok sala MCP (servidor + Mcp(sala:*))' -ForegroundColor DarkGray
     }
 
+    # Portao de janela: tudo aviso, porque sem ele o despacho so fica no Cursor.
+    $claudeDoc = Get-CaminhoClaude
+    if (-not $claudeDoc) {
+        $avisos.Add('claude CLI fora do PATH: portao de janela e -Executor claude indisponiveis')
+    } else {
+        $pref = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        $authOut = (& $claudeDoc auth status 2>&1 | Out-String)
+        $ErrorActionPreference = $pref
+        if ($authOut -notmatch '"loggedIn"\s*:\s*true') {
+            $avisos.Add('claude CLI deslogado (rode: claude auth login): worker claude -p nao roda e a janela fica sem leitura')
+        } elseif (-not (Get-LeituraJanela)) {
+            $avisos.Add('janela de 5h sem leitura: -Executor auto vai sempre para o cursor')
+        } else {
+            Write-Host '  ok claude CLI logado + leitura da janela' -ForegroundColor DarkGray
+        }
+    }
+
     $logDirDoc = Join-Path $repoRaiz '.delegacao\logs'
     if (Test-Path $logDirDoc) {
         $orf = @(Get-ChildItem -Path $logDirDoc -File -Filter '*.live' -ErrorAction SilentlyContinue)
@@ -517,8 +654,10 @@ function Invoke-DelegarDoctor {
 
 if ($Doctor) { Invoke-DelegarDoctor }
 
-$idsConhecidos = Get-ModelosConhecidos -Exe $agentExe
-if ($idsConhecidos.Count -gt 0 -and ($idsConhecidos -notcontains $Modelo)) {
+$idsConhecidos = if ($executorEfetivo -eq 'cursor') { @(Get-ModelosConhecidos -Exe $agentExe) } else { @() }
+if ($executorEfetivo -ne 'cursor') {
+    # sonnet/haiku/opus sao aliases do Claude Code; nao ha slug de Cursor a validar.
+} elseif ($idsConhecidos.Count -gt 0 -and ($idsConhecidos -notcontains $Modelo)) {
     $idsConhecidos = Get-ModelosConhecidos -Exe $agentExe -Forcar
     if ($idsConhecidos.Count -gt 0 -and ($idsConhecidos -notcontains $Modelo)) {
         Write-Host ''
@@ -535,7 +674,13 @@ if ($idsConhecidos.Count -gt 0 -and ($idsConhecidos -notcontains $Modelo)) {
 
 # --- cli.json: escrita sem allowlist nao consegue se verificar ---------------
 $cliJson = Join-Path $repoRaiz '.cursor\cli.json'
-if ($acesso -eq 'write' -and -not (Test-Path $cliJson)) {
+if ($executorEfetivo -eq 'claude') {
+    $temSettings = (Test-Path (Join-Path $repoRaiz '.claude\settings.json')) -or (Test-Path (Join-Path $repoRaiz '.claude\settings.local.json'))
+    if ($acesso -eq 'write' -and -not $temSettings) {
+        Write-Host '[delegar] AVISO: sem .claude/settings.json neste repo.' -ForegroundColor Yellow
+        Write-Host '  O worker claude edita arquivos, mas Bash de verificacao (build/teste) so roda se estiver em permissions.allow.' -ForegroundColor Yellow
+    }
+} elseif ($acesso -eq 'write' -and -not (Test-Path $cliJson)) {
     Write-Host '[delegar] AVISO: sem .cursor/cli.json neste repo.' -ForegroundColor Yellow
     Write-Host '  lote/implementar escrevem arquivos, mas cargo/npm/git de verificacao podem ser bloqueados.' -ForegroundColor Yellow
     Write-Host '  Copie referencia/cli-json-template.json (ou .windows.json) da skill.' -ForegroundColor Yellow
@@ -703,9 +848,27 @@ $corpo
 # stream-json + stream-partial-output: da fragmentos ao vivo E o evento 'result'
 # final com usage por run. --stream-partial-output SO funciona com -p e
 # stream-json; com --output-format text nao ha fragmento nenhum.
-$flags = @('-p', '--trust', '--output-format', 'stream-json', '--stream-partial-output', '--model', $Modelo)
-if ($sessaoResume) { $flags += @('--resume', $sessaoResume) }
-if ($acesso -ne 'write') { $flags += @('--mode', $acesso) }
+if ($executorEfetivo -eq 'claude') {
+    # Worker claude -p: processo novo, sem o historico do pai. --strict-mcp-config
+    # sem --mcp-config = nenhum servidor MCP (contexto menor). Listas de
+    # ferramenta vao numa string so, entre aspas: Start-Process nao cita args.
+    $flags = @('-p', '--model', $Modelo, '--output-format', 'stream-json', '--verbose', '--strict-mcp-config')
+    if ($sessaoResume) { $flags += @('--resume', $sessaoResume) }
+    if ($acesso -eq 'write') {
+        $negadosGit = (@('add', 'commit', 'push', 'checkout', 'reset', 'clean') | ForEach-Object { "Bash(git ${_}:*)" }) -join ','
+        $flags += @('--tools', '"Read,Grep,Glob,Edit,Write,Bash"', '--permission-mode', 'acceptEdits', '--disallowedTools', "`"$negadosGit`"")
+    } else {
+        $flags += @('--tools', '"Read,Grep,Glob"', '--permission-mode', 'dontAsk', '--allowedTools', '"Read,Grep,Glob"')
+    }
+    # --tools nao e so permissao: tira do contexto as definicoes das outras
+    # ferramentas (Agent com a lista de subagentes, Task*, Web*, ...). Medido em
+    # 2026-11-16, por turno: ~30,7k tokens sem a flag, ~13k na escrita, ~9,3k
+    # na leitura. Cada turno do worker rele esse contexto.
+} else {
+    $flags = @('-p', '--trust', '--output-format', 'stream-json', '--stream-partial-output', '--model', $Modelo)
+    if ($sessaoResume) { $flags += @('--resume', $sessaoResume) }
+    if ($acesso -ne 'write') { $flags += @('--mode', $acesso) }
+}
 
 # --- stdout do pai: sidecar quando nao ha TTY --------------------------------
 $saidaRedirecionada = $false
@@ -718,7 +881,10 @@ if (-not $SemLog -and -not (Test-Path $DirLog)) {
 }
 
 $cor = if ($pool -eq 'premium') { 'Yellow' } else { 'Cyan' }
-Write-Host "[delegar] perfil=$Perfil modelo=$Modelo pool=$pool acesso=$acesso$(if ($Teto) { ' teto=sim' } else { '' })" -ForegroundColor $cor
+Write-Host "[delegar] executor=$executorEfetivo perfil=$Perfil modelo=$Modelo pool=$pool acesso=$acesso$(if ($Teto) { ' teto=sim' } else { '' })" -ForegroundColor $cor
+if ($avisoCusto) {
+    Write-Host "[delegar] AVISO: $Modelo gasta ~2-2,5x tokens por tarefa no mesmo pool que o 4.6. Use para texto longo ou brief com decisoes a respeitar; codigo do dia a dia fica no $grokPadrao." -ForegroundColor Yellow
+}
 Write-Host "[delegar] repo=$repoRaiz origem=$origem" -ForegroundColor DarkGray
 if ($sessaoResume) { Write-Host "[delegar] resume=$sessaoResume" -ForegroundColor DarkGray }
 $timeoutEfetivo = if ($TimeoutMin -ge 0) { $TimeoutMin } else { [int]$timeoutPadrao[$Perfil] }
@@ -770,9 +936,14 @@ function Get-ResumoFerramenta($tc) {
     if (-not $chave) { return $null }
     $nome = $chave -replace 'ToolCall$', ''
     # NAO usar $args: e variavel automatica do PowerShell.
-    $argumentos = $tc.$chave.args
+    return Get-ResumoAlvo $nome $tc.$chave.args
+}
+
+# "nome alvo" curto para a trilha do .live. Serve aos dois executores: o
+# Cursor manda args, o claude manda input (file_path em vez de path).
+function Get-ResumoAlvo([string] $nome, $argumentos) {
     $alvo = ''
-    foreach ($campo in @('path', 'filePath', 'command', 'query', 'pattern', 'globPattern', 'url')) {
+    foreach ($campo in @('path', 'filePath', 'file_path', 'command', 'query', 'pattern', 'globPattern', 'url')) {
         if ($argumentos -and ($argumentos.PSObject.Properties.Name -contains $campo)) {
             $alvo = [string] $argumentos.$campo
             break
@@ -795,7 +966,42 @@ function Get-ResumoFerramenta($tc) {
     if ($alvo) { return "$nome $alvo" } else { return $nome }
 }
 
+# stream-json do claude -p: mensagens inteiras (sem delta), blocos text e
+# tool_use em message.content, e 'result' com usage em snake_case.
+function Receive-EventoLinhaClaude([string] $linha) {
+    if (-not $linha -or -not $linha.StartsWith('{')) { return }
+    try { $evt = $linha | ConvertFrom-Json } catch { return }
+
+    switch ($evt.type) {
+        'system' {
+            if ($evt.subtype -eq 'init') { $script:sessao = $evt.session_id }
+        }
+        'assistant' {
+            foreach ($bloco in @($evt.message.content)) {
+                if ($bloco.type -eq 'text' -and $bloco.text) {
+                    [void] $script:acumulado.Append($bloco.text + "`n")
+                    Write-Fluxo ($bloco.text + "`n") $null
+                } elseif ($bloco.type -eq 'tool_use') {
+                    Write-Fluxo "`n  > $(Get-ResumoAlvo $bloco.name $bloco.input)`n" 'DarkCyan'
+                }
+            }
+        }
+        'result' {
+            if ($evt.PSObject.Properties.Name -contains 'result') { $script:textoFinal = $evt.result }
+            $script:durApi = $evt.duration_api_ms
+            if ($evt.is_error) { $script:erroRun = $true }
+            if ($evt.usage) {
+                $script:usoIn     = $evt.usage.input_tokens
+                $script:usoOut    = $evt.usage.output_tokens
+                $script:usoCacheR = $evt.usage.cache_read_input_tokens
+                $script:usoCacheW = $evt.usage.cache_creation_input_tokens
+            }
+        }
+    }
+}
+
 function Receive-EventoLinha([string] $linha) {
+    if ($executorEfetivo -eq 'claude') { Receive-EventoLinhaClaude $linha; return }
     if (-not $linha -or -not $linha.StartsWith('{')) { return }
     try { $evt = $linha | ConvertFrom-Json } catch { return }
     $temTs = $evt.PSObject.Properties.Name -contains 'timestamp_ms'
@@ -857,11 +1063,29 @@ $prefAntes = $ErrorActionPreference
 $procAgent = $null
 $fsOut = $null
 $tempDirRun = $null
+$envHost = @{}
 Push-Location $repoRaiz
 try {
-    $ps1Agent = Join-Path (Split-Path $agentExe) 'cursor-agent.ps1'
-    if (-not (Test-Path $ps1Agent)) {
-        throw "cursor-agent.ps1 nao encontrado ao lado de $agentExe"
+    if ($executorEfetivo -eq 'claude') {
+        $procExe = $claudeExe
+        $procArgs = $flags
+        # O worker e um claude -p independente, com o login do proprio CLI.
+        # As variaveis da sessao pai (app desktop / SDK) apontam para o socket
+        # e a autenticacao do host; herdadas, prendem o filho ao pai.
+        foreach ($v in @(Get-ChildItem env: | Where-Object { $_.Name -match '^(CLAUDECODE|CLAUDE_CODE_.+|CLAUDE_AGENT_SDK_.+)$' })) {
+            $envHost[$v.Name] = $v.Value
+            # Via .NET: o provider env: nao acha variavel de valor vazio.
+            [Environment]::SetEnvironmentVariable($v.Name, $null)
+        }
+    } else {
+        $ps1Agent = Join-Path (Split-Path $agentExe) 'cursor-agent.ps1'
+        if (-not (Test-Path $ps1Agent)) {
+            throw "cursor-agent.ps1 nao encontrado ao lado de $agentExe"
+        }
+        $arquivoArg = $ps1Agent
+        if ($ps1Agent -match '\s') { $arquivoArg = '"{0}"' -f $ps1Agent }
+        $procExe = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+        $procArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $arquivoArg) + $flags
     }
 
     $tempDirRun = Join-Path $env:TEMP ('delegar-cursor-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
@@ -873,16 +1097,16 @@ try {
     [System.IO.File]::WriteAllText($outFile, '', $semBom)
     [System.IO.File]::WriteAllText($errFile, '', $semBom)
 
-    $arquivoArg = $ps1Agent
-    if ($ps1Agent -match '\s') { $arquivoArg = '"{0}"' -f $ps1Agent }
-    $argParts = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $arquivoArg) + $flags
-    $procAgent = Start-Process -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" `
-        -ArgumentList $argParts `
+    $procAgent = Start-Process -FilePath $procExe `
+        -ArgumentList $procArgs `
         -WorkingDirectory $repoRaiz `
         -RedirectStandardInput $inFile `
         -RedirectStandardOutput $outFile `
         -RedirectStandardError $errFile `
         -NoNewWindow -PassThru
+    # O filho ja copiou o ambiente; o resto do script volta a ver o do pai.
+    foreach ($k in @($envHost.Keys)) { [Environment]::SetEnvironmentVariable($k, $envHost[$k]) }
+    $envHost = @{}
 
     $fsOut = [System.IO.FileStream]::new($outFile, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
     $parcial = New-Object System.Text.StringBuilder
@@ -924,18 +1148,37 @@ try {
     $resto = $parcial.ToString()
     foreach ($ln in ($resto -split '\r?\n')) { Receive-EventoLinha $ln }
     $errTxt = ''
-    if (Test-Path $errFile) { $errTxt = [System.IO.File]::ReadAllText($errFile, $semBom).Trim() }
+    if (Test-Path $errFile) {
+        # Compartilhado: um filho do claude pode sobreviver com o handle do stderr aberto.
+        $fsErr = [System.IO.FileStream]::new($errFile, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+        try {
+            $leitorErr = New-Object System.IO.StreamReader($fsErr, $semBom)
+            $errTxt = $leitorErr.ReadToEnd().Trim()
+        } finally {
+            $fsErr.Dispose()
+        }
+    }
     if ($errTxt) { [void]$script:erros.AppendLine($errTxt) }
     if ($procAgent.HasExited) { $codigoSaida = $procAgent.ExitCode }
     else { $codigoSaida = -1 }
 } finally {
     $ErrorActionPreference = $prefAntes
+    foreach ($k in @($envHost.Keys)) { [Environment]::SetEnvironmentVariable($k, $envHost[$k]) }
     if ($fsOut) { $fsOut.Dispose() }
     if ($procAgent) { $procAgent.Dispose() }
     Pop-Location
     if ($escritorLive) { $escritorLive.Dispose() }
     if ($tempDirRun -and (Test-Path $tempDirRun)) {
-        Remove-Item -LiteralPath $tempDirRun -Recurse -Force -ErrorAction SilentlyContinue
+        # O brief fica em in.md: nao deixar para tras. Filhos do worker soltam os
+        # handles de stdout/stderr um instante depois do processo principal.
+        # Medido: ate alguns segundos no claude -p. Teto de 10 s, sai assim que remove.
+        for ($t = 0; $t -lt 20 -and (Test-Path $tempDirRun); $t++) {
+            Remove-Item -LiteralPath $tempDirRun -Recurse -Force -ErrorAction SilentlyContinue
+            if (Test-Path $tempDirRun) { Start-Sleep -Milliseconds 500 }
+        }
+        if (Test-Path $tempDirRun) {
+            Write-Host "[delegar] aviso: nao removeu o temporario do run: $tempDirRun" -ForegroundColor DarkYellow
+        }
     }
 }
 $dur = [int]((Get-Date) - $inicio).TotalSeconds
@@ -1014,6 +1257,7 @@ if (-not $SemLog) {
 ---
 data: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')
 perfil: $Perfil
+executor: $executorEfetivo
 modelo: $Modelo
 pool: $pool
 acesso: $acesso
@@ -1035,6 +1279,10 @@ repo: $repoRaiz
 origem: $origem
 rotulo: $Rotulo
 canal: $(if ($Sala) { $Canal } else { '' })
+aviso_custo: $(if ($avisoCusto) { 'sim' } else { 'nao' })
+janela_falta_min: $(if ($decJanela) { $decJanela.falta_min } else { '' })
+janela_sobra_pct: $(if ($decJanela) { $decJanela.sobra_pct } else { '' })
+janela_motivo: $(if ($decJanela) { $decJanela.motivo } else { '' })
 ---
 
 "@

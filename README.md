@@ -4,6 +4,8 @@ Skill para o [Claude Code](https://docs.claude.com/en/docs/claude-code) e script
 
 O trabalho roda na **cota da Cursor**. A janela de 5h da Anthropic fica para orquestrar: recortar o brief, ler o sidecar de HANDOFF e decidir se aceita, retoma ou escala. O pai não implementa. Quando fala com o humano, credita o executor com `perfil:` e `modelo:` do sidecar.
 
+**Portão de janela (1.6):** antes de despachar, o script lê a janela de 5h e os baldes semanais da Anthropic. Se a cota está para expirar sem uso (janela vira em ≤ 60 min, ou semana vira em ≤ 24 h, com sobra), o mesmo brief roda num worker `claude -p` (Sonnet/Haiku, ou Opus no perfil `critico`) em vez de ir ao Cursor. Sem leitura confiável, fica no Cursor. Requer o CLI `claude` logado (`claude auth login`); `-Janela` mostra a leitura, `-Executor cursor|claude` força um lado. Regra e limiares em `scripts/janela-claude.ps1`; detalhes no `SKILL.md`.
+
 Versão da skill: **1.4.0**.
 
 ## Quando usar
@@ -94,7 +96,7 @@ A cota da Cursor não é uniforme:
 
 | Pool | Modelos | Uso |
 |---|---|---|
-| **abrangente** | `composer-2.5`, `cursor-grok-4.6-high`, `cursor-grok-4.6-xhigh`, `grok-4.7-high/xhigh` (instável, só via `-Modelo`) | allowlist (o default) |
+| **abrangente** | `composer-2.5`, `cursor-grok-4.6-high`, `cursor-grok-4.6-xhigh`, `grok-4.7-high/xhigh` (~2–2,5× tokens por tarefa; só via `-Modelo`, com aviso) | allowlist (o default) |
 | **premium** | opus, Codex, GPT-5.x, Sonnet, Fable | cota paga; exige `-Premium` |
 
 Preço por token no abrangente é o mesmo; tokens por tarefa sobem com o esforço. O default é **high**. `xhigh` é `-Teto` (run novo). Fast e `auto` são abortados. Modelo fora da allowlist é premium (falha segura).

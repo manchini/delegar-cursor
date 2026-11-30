@@ -4,9 +4,9 @@ Skill para o [Claude Code](https://docs.claude.com/en/docs/claude-code) e script
 
 O trabalho roda na **cota da Cursor**. A janela de 5h da Anthropic fica para orquestrar: recortar o brief, ler o sidecar de HANDOFF e decidir se aceita, retoma ou escala. O pai não implementa. Quando fala com o humano, credita o executor com `perfil:` e `modelo:` do sidecar.
 
-**Portão de janela (1.6.1):** antes de despachar, o script lê a janela de 5h e os baldes semanais da Anthropic. Se a cota está para expirar sem uso (janela vira em ≤ 60 min, ou semana vira em ≤ 24 h, com sobra), o mesmo brief roda num worker `claude -p` (Sonnet/Haiku, ou Opus no perfil `critico` quando o balde semanal do Opus existe) em vez de ir ao Cursor. `lote` e `critico` sem balde Opus (plano Pro) ficam no Cursor. Sem leitura confiável, fica no Cursor. Requer o CLI `claude` logado (`claude auth login`); `-Janela` mostra a leitura, `-Executor cursor|claude` força um lado. Regra e limiares em `scripts/janela-claude.ps1`; detalhes no `SKILL.md`.
+**Portão de janela (1.7.0):** antes de despachar, o script lê a janela de 5h e os baldes semanais da Anthropic. Se a cota está para expirar sem uso (janela vira em ≤ 60 min, ou semana vira em ≤ 24 h, com sobra), o mesmo brief roda num worker `claude -p` (`claude-sonnet-5-5` / `claude-haiku-5-5`) em vez de ir ao Cursor. `lote`, `critico` e `debug` ficam no Cursor (`critico`/`debug` = Neon premium). Sem leitura confiável, fica no Cursor. Requer o CLI `claude` logado (`claude auth login`); `-Janela` mostra a leitura, `-Executor cursor|claude` força um lado. Regra e limiares em `scripts/janela-claude.ps1`; detalhes no `SKILL.md`.
 
-Versão da skill: **1.4.0**.
+Versão da skill: **1.7.0**.
 
 ## Quando usar
 
@@ -97,7 +97,7 @@ A cota da Cursor não é uniforme:
 | Pool | Modelos | Uso |
 |---|---|---|
 | **abrangente** | `composer-2.5`, `cursor-grok-4.6-high`, `cursor-grok-4.6-xhigh`, `grok-4.7-high/xhigh` (~2–2,5× tokens por tarefa; só via `-Modelo`, com aviso) | allowlist (o default) |
-| **premium** | opus, Codex, GPT-5.x, Sonnet, Fable | cota paga; exige `-Premium` |
+| **premium** | Gemini 4 Neon, Claude Opus/Sonnet 5.5, Fable | cota paga; exige `-Premium` |
 
 Preço por token no abrangente é o mesmo; tokens por tarefa sobem com o esforço. O default é **high**. `xhigh` é `-Teto` (run novo). Fast e `auto` são abortados. Modelo fora da allowlist é premium (falha segura).
 
@@ -108,8 +108,8 @@ Preço por token no abrangente é o mesmo; tokens por tarefa sobem com o esforç
 | `plano` | cursor-grok-4.6-high | abrangente | read-only | design e fases |
 | `lote` | composer-2.5 | abrangente | escrita | volume mecânico |
 | `implementar` | cursor-grok-4.6-high | abrangente | escrita | implementação com raciocínio |
-| `critico` | claude-opus-5-thinking-high | premium | read-only | revisão de alto impacto |
-| `debug` | gpt-5.3-codex-high | premium | escrita | bug que o abrangente não resolveu |
+| `critico` | gemini-4-neon-high | premium | read-only | segundo olho além do orquestrador |
+| `debug` | gemini-4-neon-high | premium | escrita | bug que o abrangente não resolveu |
 
 Não use `--mode plan` em `-p`: em headless ele não emite stdout. O perfil `plano` roda em `ask`.
 

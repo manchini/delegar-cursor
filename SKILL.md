@@ -1,7 +1,7 @@
 ---
 name: delegar-cursor
 description: Delegar trabalho do Claude Code para o Cursor CLI (agent) em modo headless, com roteamento de modelo consciente de custo e contrato de handoff. Use quando quiser poupar a janela de 5h da Anthropic, despachar trabalho mecanico ou de analise em lote, tocar planos de longa duracao entre sessoes, ou quando o usuario falar em delegar, cursor-agent, economizar cota, offload de tarefa.
-version: 1.6.1
+version: 1.7.0
 source: session-knowledge
 ---
 
@@ -12,12 +12,12 @@ Cursor** e preserva a janela de 5h da Anthropic. Exceção automática: quando a
 cota da Anthropic está para expirar sem uso, o mesmo brief roda num worker
 `claude -p` (ver "Portão de janela").
 
-<!-- 1.6.1: lote sempre no Cursor; critico com seven_day_opus nulo (Pro) fica no Cursor. -->
+<!-- 1.7.0: critico/debug = gemini-4-neon-high; worker claude pinado em *-5-5; premium nao desvia. -->
 
 **Você é o pai: Claude Code, Opus, thinking low.** Recorta, escreve o brief,
 lê o sidecar de HANDOFF e decide. Não implementa. Thinking medium só quando o
 brief em si é o trabalho difícil; se o problema pede high, o run certo é
-`-Perfil critico -Premium`.
+`-Perfil critico -Premium` (segundo olho Neon).
 
 - Script: `scripts/delegar-cursor.ps1` (qualquer repo via `-Repo`)
 - Molde do brief: `referencia/brief-template.md`
@@ -45,8 +45,8 @@ Se o enunciado precisa de meia sessão de contexto para fazer sentido, não dele
 | `plano` | cursor-grok-4.6-high | abrangente | read-only | 25 | design e fases |
 | `lote` | composer-2.5 | abrangente | escrita | 45 | aplicar spec já decidida em volume |
 | `implementar` | cursor-grok-4.6-high | abrangente | escrita | 90 | implementação que exige raciocínio |
-| `critico` | claude-opus-5-thinking-high | premium | read-only | 30 | revisão de alto impacto |
-| `debug` | gpt-5.3-codex-high | premium | escrita | 60 | bug que o abrangente não resolveu |
+| `critico` | gemini-4-neon-high | premium | read-only | 30 | segundo olho além do orquestrador |
+| `debug` | gemini-4-neon-high | premium | escrita | 60 | bug que o abrangente não resolveu |
 
 `varredura`, `analise` e `plano` usam o mesmo modelo e modo; só mudam o timeout
 e o nome do log. O que faz de um run um plano é o brief.
@@ -68,24 +68,26 @@ e no frontmatter do sidecar (`executor`, `janela_*`).
 |---|---|
 | Sem leitura, leitura inválida ou reset no passado | cursor |
 | Perfil `lote` | cursor (composer; não gasta Claude) |
+| Perfil `critico` ou `debug` | cursor (Neon; premium não desvia) |
 | Semana (7d) ≥ 90% | cursor |
 | Sobra da janela de 5h < 25% | cursor |
 | Janela de 5h vira em ≤ 60 min | **claude** |
 | Semana vira em ≤ 24 h e ainda sobra ≥ 20% dela | **claude** |
 | Qualquer outra | cursor |
 
-Modelo do worker claude: `haiku` em `varredura` ou se o Sonnet semanal está
-≥ 80%; `opus` em `critico` só com balde `seven_day_opus` presente e abaixo
-de 80% (no Pro o balde vem nulo → Cursor); `sonnet` nos demais. São modelos
-**do Claude Code**, na assinatura Anthropic — não o Sonnet/Opus da Cursor,
-que é pool premium.
+Modelo do worker claude (IDs pinados 5.5): `claude-haiku-5-5` em `varredura`
+ou se o Sonnet semanal está ≥ 80%; `claude-sonnet-5-5` nos demais. Aliases
+`sonnet`/`haiku`/`opus` em `-Modelo` resolvem para `claude-*-5-5`. São modelos
+**do Claude Code**, na assinatura Anthropic — não o Sonnet/Opus da Cursor.
 
-- Não é consultado com `-Modelo`, `-Teto`, `-Sala` nem no perfil `debug`.
-- `critico` continua exigindo `-Premium` (OK do humano), mas é consultado: o
-  mesmo Opus sai da assinatura em vez do pool pago.
+- Não é consultado com `-Modelo`, `-Teto`, `-Sala` nem com perfil premium
+  (`critico`/`debug`).
+- `critico` e `debug` exigem `-Premium` (OK do humano) e **sempre** ficam no
+  Cursor (Neon). `-Executor claude` os rejeita de propósito (segundo olho /
+  outro fornecedor).
 - `-Continuar` segue o executor do run anterior do rótulo.
 - `-Executor cursor` ou `-Executor claude` força um lado (`claude` aceita
-  `-Modelo sonnet|haiku|opus`).
+  `-Modelo sonnet|haiku|opus` ou os IDs `claude-*-5-5`).
 - `& $d -Janela [-Perfil x]` mostra a leitura e a decisão sem despachar.
 - O worker claude roda sem MCP e sem o histórico desta sessão: o brief
   continua tendo que ser autocontido. O conjunto de ferramentas é mínimo de
@@ -122,8 +124,8 @@ janela de 5h é a mesma para todos os modelos.
    `perfil=implementar modelo=cursor-grok-4.6-high pool=abrangente`. Quem
    analisou ou editou foi esse modelo; "implementei" sem nomeá-lo é crédito
    errado. Sem `modelo:` → diga o perfil e que o worker foi o Cursor CLI.
-   Com `executor: claude`, credite `executor=claude modelo=sonnet` (worker
-   `claude -p`, não você).
+   Com `executor: claude`, credite `executor=claude modelo=claude-sonnet-5-5`
+   (worker `claude -p`, não você).
 
 **Um writer por conjunto de paths** no mesmo checkout. Paths disjuntos (ex.
 `crates/` vs `apps/client`) podem rodar em paralelo; sobrepostos, serialize.
@@ -178,7 +180,7 @@ auto-declarado pelo modelo queima cota.
 1. **high** (default de todos os perfis Grok). Follow-up: `-Continuar` no mesmo `-Rotulo`.
 2. **`-Teto`** (xhigh, ainda abrangente): **run novo**, rótulo novo. O pai
    decide. Só perfis Grok (`varredura`, `analise`, `plano`, `implementar`).
-3. **`-Premium`** (`critico` ou `debug`): **run novo**, e só com OK do humano.
+3. **`-Premium`** (`critico` ou `debug`, ambos Neon): **run novo**, e só com OK do humano.
 
 `grok-4.7-xhigh` não é degrau: mesmo pool, ~2–2,5× tokens por tarefa e sem
 ganho em código sobre o 4.6. Depois de `-Teto` falhar, o próximo passo é `-Premium`.

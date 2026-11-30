@@ -27,14 +27,13 @@ function Assert-Eq($obtido, $esperado, [string] $nome) {
 $agora = [datetime]::new(2026, 11, 16, 12, 0, 0, [System.DateTimeKind]::Utc)
 
 # Leitura sintetica: usado% na janela de 5h, minutos ate o reset, baldes semanais.
-function Leitura([double] $usado, [double] $faltaMin, $semana = $null, $sonnet = $null, [double] $semanaFaltaH = 96, $opus = $null) {
+function Leitura([double] $usado, [double] $faltaMin, $semana = $null, $sonnet = $null, [double] $semanaFaltaH = 96) {
     return @{
         cinco_pct   = $usado
         cinco_reset = $agora.AddMinutes($faltaMin)
         semana_pct  = $semana
         semana_reset = $agora.AddHours($semanaFaltaH)
         sonnet_pct  = $sonnet
-        opus_pct    = $opus
     }
 }
 
@@ -74,29 +73,34 @@ Assert-Eq (Decide (Leitura 63 260 80 $null 10)).executor 'claude' 'semana sobra 
 Assert-Eq (Decide (Leitura 63 260 81 $null 10)).executor 'cursor' 'semana sobra 19% nao entra'
 Assert-Eq (Decide (Leitura 80 260 66 $null 10)).executor 'cursor' 'semana no fim mas janela de 5h sem folga -> cursor'
 Assert-Eq (Decide (Leitura 63 260 66 $null -1)).executor 'cursor' 'reset semanal no passado nao conta'
-Assert-Eq (Decide (Leitura 63 260 66 85 10) 'implementar').modelo 'haiku' 'semana no fim + sonnet semanal alto -> haiku'
+Assert-Eq (Decide (Leitura 63 260 66 85 10) 'implementar').modelo 'claude-haiku-5-5' 'semana no fim + sonnet semanal alto -> haiku 5.5'
 
 # --- modelo -------------------------------------------------------------------
 
-Assert-Eq (Decide (Leitura 40 30) 'analise').modelo 'sonnet' 'analise -> sonnet'
-Assert-Eq (Decide (Leitura 40 30) 'implementar').modelo 'sonnet' 'implementar -> sonnet'
+Assert-Eq (Decide (Leitura 40 30) 'analise').modelo 'claude-sonnet-5-5' 'analise -> sonnet 5.5'
+Assert-Eq (Decide (Leitura 40 30) 'implementar').modelo 'claude-sonnet-5-5' 'implementar -> sonnet 5.5'
 Assert-Eq (Decide (Leitura 40 30) 'lote').executor 'cursor' 'lote com sobra ainda fica no Cursor'
 Assert-Eq (Decide (Leitura 40 30) 'lote').motivo 'lote fica no Cursor' 'lote: motivo'
-Assert-Eq (Decide (Leitura 40 30) 'varredura').modelo 'haiku' 'varredura -> haiku'
-Assert-Eq (Decide (Leitura 40 30 50 80) 'implementar').modelo 'haiku' 'sonnet semanal 80% -> haiku'
-Assert-Eq (Decide (Leitura 40 30 50 79) 'implementar').modelo 'sonnet' 'sonnet semanal 79% -> sonnet'
+Assert-Eq (Decide (Leitura 40 30) 'varredura').modelo 'claude-haiku-5-5' 'varredura -> haiku 5.5'
+Assert-Eq (Decide (Leitura 40 30 50 80) 'implementar').modelo 'claude-haiku-5-5' 'sonnet semanal 80% -> haiku 5.5'
+Assert-Eq (Decide (Leitura 40 30 50 79) 'implementar').modelo 'claude-sonnet-5-5' 'sonnet semanal 79% -> sonnet 5.5'
 Assert-Eq (Decide (Leitura 40 200) 'lote').modelo '' 'cursor nao leva modelo claude'
 
-# --- critico: Opus da assinatura em vez do Opus pago da Cursor -----------------
+# --- premium: critico/debug sempre no Cursor (Neon) ---------------------------
 
-Assert-Eq (Decide (Leitura 40 30) 'critico').executor 'cursor' 'critico com opus_pct nulo -> cursor'
-Assert-Eq (Decide (Leitura 40 30) 'critico').motivo 'opus semanal ausente' 'critico opus nulo: motivo'
-Assert-Eq (Decide (Leitura 40 30 50 95) 'critico').executor 'cursor' 'critico ignora sonnet; opus nulo -> cursor'
-Assert-Eq (Decide (Leitura 40 30 50 $null 96 80) 'critico').executor 'cursor' 'critico com opus semanal 80% -> cursor'
-Assert-Eq (Decide (Leitura 40 30 50 $null 96 79) 'critico').executor 'claude' 'critico com opus semanal 79% -> claude'
-Assert-Eq (Decide (Leitura 40 30 50 $null 96 79) 'critico').modelo 'opus' 'critico com opus ok -> modelo opus'
+Assert-Eq (Decide (Leitura 40 30) 'critico').executor 'cursor' 'critico com janela no fim -> cursor'
+Assert-Eq (Decide (Leitura 40 30) 'critico').motivo 'premium fica no Cursor' 'critico: motivo'
+Assert-Eq (Decide (Leitura 40 30) 'debug').executor 'cursor' 'debug com janela no fim -> cursor'
+Assert-Eq (Decide (Leitura 40 30) 'debug').motivo 'premium fica no Cursor' 'debug: motivo'
 Assert-Eq (Decide (Leitura 40 200) 'critico').executor 'cursor' 'critico com janela longe do fim -> cursor'
-Assert-Eq (Get-ModeloClaudePerfil 'critico') 'opus' 'Get-ModeloClaudePerfil critico'
+Assert-Eq (Get-ModeloClaudePerfil 'critico') 'claude-sonnet-5-5' 'Get-ModeloClaudePerfil critico (nao opus; Resolve barra antes)'
+
+# --- aliases -> IDs pinados 5.5 -----------------------------------------------
+
+Assert-Eq (ConvertTo-ModeloClaude 'sonnet') 'claude-sonnet-5-5' 'alias sonnet -> 5.5'
+Assert-Eq (ConvertTo-ModeloClaude 'haiku') 'claude-haiku-5-5' 'alias haiku -> 5.5'
+Assert-Eq (ConvertTo-ModeloClaude 'opus') 'claude-opus-5-5' 'alias opus -> 5.5'
+Assert-Eq (ConvertTo-ModeloClaude 'claude-sonnet-5-5') 'claude-sonnet-5-5' 'ID pinado permanece'
 
 # --- campos de saida ----------------------------------------------------------
 
@@ -113,7 +117,6 @@ Assert-Eq $l.cinco_pct 59 'parse five_hour.utilization'
 Assert-Eq $l.cinco_reset.ToString('yyyy-MM-dd HH:mm') '2026-11-16 12:38' 'parse resets_at em UTC'
 Assert-Eq $l.semana_pct 23 'parse seven_day'
 Assert-Eq $l.sonnet_pct 10.5 'parse seven_day_sonnet'
-Assert-Eq ($null -eq $l.opus_pct) $true 'seven_day_opus null'
 Assert-Eq (Decide $l).executor 'claude' 'resposta real -> decisao'
 
 $fuso = ConvertTo-LeituraJanelaJson '{"five_hour":{"utilization":1,"resets_at":"2026-11-16T09:38:00-03:00"}}'
@@ -129,9 +132,9 @@ Assert-Eq ($null -eq (ConvertTo-LeituraJanelaJson '{"five_hour":{"utilization":-
 Assert-Eq ($null -eq (ConvertTo-LeituraJanelaJson '{"five_hour":{"utilization":50,"resets_at":"amanha"}}')) $true 'resets_at invalido -> null'
 Assert-Eq (ConvertTo-LeituraJanelaJson '{"five_hour":{"utilization":140,"resets_at":"2026-11-16T12:38:00Z"}}').cinco_pct 100 'utilization > 100 satura em 100'
 
-Assert-Eq (Get-ModeloClaudePerfil 'plano') 'sonnet' 'Get-ModeloClaudePerfil plano'
-Assert-Eq (Get-ModeloClaudePerfil 'lote') 'sonnet' 'Get-ModeloClaudePerfil lote (nao haiku; Resolve barra antes)'
-Assert-Eq (Get-ModeloClaudePerfil 'varredura') 'haiku' 'Get-ModeloClaudePerfil varredura'
+Assert-Eq (Get-ModeloClaudePerfil 'plano') 'claude-sonnet-5-5' 'Get-ModeloClaudePerfil plano'
+Assert-Eq (Get-ModeloClaudePerfil 'lote') 'claude-sonnet-5-5' 'Get-ModeloClaudePerfil lote (nao haiku; Resolve barra antes)'
+Assert-Eq (Get-ModeloClaudePerfil 'varredura') 'claude-haiku-5-5' 'Get-ModeloClaudePerfil varredura'
 
 Write-Host ''
 Write-Host "passou=$script:passou falhou=$script:falhou"

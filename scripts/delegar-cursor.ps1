@@ -10,7 +10,7 @@
   POOLS (conta Pro+):
     abrangente : composer-2.5, cursor-grok-4.6-high/xhigh, grok-4.7-high/xhigh
                  (4.7: ~2-2,5x tokens por tarefa; so via -Modelo, com aviso)
-    premium    : opus-5, codex-5.3, gpt-5.6, sonnet-5, fable-5 -> cota paga
+    premium    : gemini-4-neon-high, claude-opus-5-5, claude-sonnet-5-5, fable-5 -> cota paga
 
   PORTAO DE JANELA (-Executor auto, o default):
     Antes do despacho o script le a janela de 5h da Anthropic (endpoint de
@@ -18,10 +18,9 @@
     mesmo brief roda num worker 'claude -p' (sonnet/haiku do Claude Code, nao
     o Sonnet premium da Cursor) em vez de ir ao Cursor: a sobra expiraria sem
     uso. Sem leitura confiavel fica no Cursor. Limiares e regra em
-    janela-claude.ps1. Nao e consultado com -Modelo, -Teto, -Sala nem no
-    perfil debug; -Continuar segue o executor do log anterior do rotulo.
-    critico (com -Premium) e consultado: o mesmo Opus sai da assinatura
-    Anthropic via 'claude -p --model opus' em vez do pool pago da Cursor.
+    janela-claude.ps1. Nao e consultado com -Modelo, -Teto, -Sala nem com
+    perfil premium (critico/debug); -Continuar segue o executor do log
+    anterior do rotulo. critico e debug ficam no Cursor (Neon, -Premium).
 
   O CLI da Cursor NAO expoe comando de quota agregada (verificado em --help e
   about) - nao da para perguntar "quanto sobrou do mes". Mas com
@@ -65,8 +64,8 @@
   plano       : cursor-grok-4.6-high  | read-only | design e fases
   lote        : composer-2.5   | ESCRITA   | volume mecanico: rename, boilerplate, aplicar spec pronta
   implementar : cursor-grok-4.6-high  | ESCRITA   | implementacao que exige raciocinio
-  critico     : opus-5-thinking| read-only | PREMIUM - revisao de alto impacto
-  debug       : codex-5.3-high | ESCRITA   | PREMIUM - bug que o pool abrangente nao resolveu
+  critico     : neon-high     | read-only | PREMIUM - segundo olho alem do orquestrador
+  debug       : neon-high     | ESCRITA   | PREMIUM - bug que o pool abrangente nao resolveu
 
 .PARAMETER Teto
   Sobe o Grok do perfil de high para xhigh (ainda abrangente). Run novo:
@@ -80,9 +79,10 @@
 .PARAMETER Executor
   auto   : (default) o portao de janela decide entre cursor e claude.
   cursor : sempre Cursor, sem ler a janela.
-  claude : sempre worker 'claude -p'. -Modelo aceita sonnet, haiku ou opus
-           (default: haiku em varredura, opus em critico, sonnet nos
-           demais). Nao combina com -Premium, -Teto, -Sala nem com debug.
+  claude : sempre worker 'claude -p'. -Modelo aceita sonnet/haiku/opus
+           (aliases -> claude-*-5-5) ou os IDs pinados. Default:
+           claude-haiku-5-5 em varredura, claude-sonnet-5-5 nos demais.
+           Nao combina com -Premium, -Teto, -Sala nem com critico/debug.
 
 .PARAMETER Janela
   Imprime a leitura da janela de 5h e a decisao do portao para o -Perfil.
@@ -221,8 +221,8 @@ $rotas = @{
     'plano'        = @{ modelo = $grokPadrao;                   acesso = 'ask'   }
     'lote'         = @{ modelo = 'composer-2.5';                acesso = 'write' }
     'implementar'  = @{ modelo = $grokPadrao;                   acesso = 'write' }
-    'critico'      = @{ modelo = 'claude-opus-5-thinking-high'; acesso = 'ask'   }
-    'debug'        = @{ modelo = 'gpt-5.3-codex-high';          acesso = 'write' }
+    'critico'      = @{ modelo = 'gemini-4-neon-high';          acesso = 'ask'   }
+    'debug'        = @{ modelo = 'gemini-4-neon-high';          acesso = 'write' }
 }
 
 $abrangentes = @(
@@ -281,11 +281,14 @@ $decJanela = $null
 if (-not $Doctor -and $Executor -eq 'claude') {
     $acesso = $rotas[$Perfil].acesso
     if ($Premium -or $Teto -or $Sala) { throw '-Executor claude nao combina com -Premium, -Teto nem -Sala (sao do Cursor).' }
-    # debug existe para trocar de fornecedor depois de o Grok falhar: nao ha equivalente no claude.
-    if ($Perfil -eq 'debug') { throw "-Executor claude nao atende o perfil 'debug' (outro fornecedor, de proposito). Use o Cursor com -Premium." }
-    if ($Modelo -and ($JanelaModelosClaude -notcontains $Modelo)) {
-        throw "-Executor claude aceita -Modelo $($JanelaModelosClaude -join ' ou '). Recebido: '$Modelo'."
+    # critico/debug existem para outro fornecedor (Neon) no Cursor; nao ha equivalente no claude.
+    if ($Perfil -in @('critico', 'debug')) {
+        throw "-Executor claude nao atende o perfil '$Perfil' (outro fornecedor, de proposito). Use o Cursor com -Premium."
     }
+    if ($Modelo -and ($JanelaModelosClaude -notcontains $Modelo)) {
+        throw "-Executor claude aceita -Modelo sonnet|haiku|opus (ou claude-*-5-5). Recebido: '$Modelo'."
+    }
+    if ($Modelo) { $Modelo = ConvertTo-ModeloClaude $Modelo }
     $executorEfetivo = 'claude'
 } elseif (-not $Doctor) {
     $rota = $rotas[$Perfil]
@@ -454,9 +457,13 @@ if (-not $Doctor) {
             if ($Teto -or $Sala) { throw "-Continuar: a sessao do rotulo '$Rotulo' e do claude; -Teto e -Sala sao do Cursor." }
             $executorEfetivo = 'claude'
             if (-not $modeloExplicito) {
-                $Modelo = if ($JanelaModelosClaude -contains $anterior.modelo) { $anterior.modelo } else { $null }
+                $Modelo = if ($JanelaModelosClaude -contains $anterior.modelo) {
+                    ConvertTo-ModeloClaude $anterior.modelo
+                } else { $null }
             } elseif ($JanelaModelosClaude -notcontains $Modelo) {
-                throw "-Continuar em sessao do claude aceita -Modelo $($JanelaModelosClaude -join ' ou ')."
+                throw '-Continuar em sessao do claude aceita -Modelo sonnet|haiku|opus (ou claude-*-5-5).'
+            } else {
+                $Modelo = ConvertTo-ModeloClaude $Modelo
             }
         }
     }
@@ -467,10 +474,9 @@ if (-not $Doctor) {
 # ou de recurso do Cursor. Sem leitura confiavel fica no Cursor.
 if (-not $Doctor) {
     if ($Executor -eq 'auto' -and -not $sessaoResume) {
-        # critico e a excecao entre os premium: o mesmo Opus existe na assinatura
-        # Anthropic, entao vale consultar a janela antes de gastar o pool pago.
+        # Premium (critico/debug = Neon) fica no Cursor: nao gasta a assinatura Anthropic.
         $fora = if ($modeloExplicito) { '-Modelo' }
-                elseif ($pool -eq 'premium' -and $Perfil -ne 'critico') { 'premium' }
+                elseif ($pool -eq 'premium') { 'premium' }
                 elseif ($Teto) { '-Teto' }
                 elseif ($Sala) { '-Sala' }
                 else { $null }
@@ -488,6 +494,7 @@ if (-not $Doctor) {
 
     if ($executorEfetivo -eq 'claude') {
         if (-not $Modelo) { $Modelo = Get-ModeloClaudePerfil $Perfil }
+        else { $Modelo = ConvertTo-ModeloClaude $Modelo }
         $pool = 'anthropic'
         $claudeExe = Get-CaminhoClaude
         if (-not $claudeExe) { throw 'claude CLI nao encontrado no PATH. Instale o Claude Code ou use -Executor cursor.' }
@@ -656,7 +663,7 @@ if ($Doctor) { Invoke-DelegarDoctor }
 
 $idsConhecidos = if ($executorEfetivo -eq 'cursor') { @(Get-ModelosConhecidos -Exe $agentExe) } else { @() }
 if ($executorEfetivo -ne 'cursor') {
-    # sonnet/haiku/opus sao aliases do Claude Code; nao ha slug de Cursor a validar.
+    # sonnet/haiku/opus (e claude-*-5-5) sao do Claude Code; nao ha slug de Cursor a validar.
 } elseif ($idsConhecidos.Count -gt 0 -and ($idsConhecidos -notcontains $Modelo)) {
     $idsConhecidos = Get-ModelosConhecidos -Exe $agentExe -Forcar
     if ($idsConhecidos.Count -gt 0 -and ($idsConhecidos -notcontains $Modelo)) {

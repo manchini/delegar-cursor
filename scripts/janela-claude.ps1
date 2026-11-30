@@ -16,17 +16,24 @@ $JanelaCacheSeg           = 120
 $JanelaTimeoutSeg         = 5
 $JanelaUrl                = 'https://api.anthropic.com/api/oauth/usage'
 $JanelaBeta               = 'oauth-2025-04-20'
-$JanelaOpusSemanaMaxPct   = 80   # balde semanal do Opus acima disso: critico fica no Cursor
 $JanelaPerfisHaiku        = @('varredura')
-# lote fica no Cursor (composer); nao gasta Haiku/Sonnet da assinatura.
-# critico no Cursor e Opus do pool PAGO; o Opus do Claude Code sai da assinatura.
-$JanelaPerfisOpus         = @('critico')
-$JanelaModelosClaude      = @('sonnet', 'haiku', 'opus')
+# lote fica no Cursor (composer); critico/debug sao premium (Neon) e tambem.
+# Aliases sonnet/haiku/opus resolvem para 5.5; IDs pinados tambem sao aceitos.
+$JanelaModelosClaudeAlias = @{
+    'sonnet' = 'claude-sonnet-5-5'
+    'haiku'  = 'claude-haiku-5-5'
+    'opus'   = 'claude-opus-5-5'
+}
+$JanelaModelosClaude      = @('sonnet', 'haiku', 'opus', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-opus-5-5')
+
+function ConvertTo-ModeloClaude([string] $Modelo) {
+    if ($JanelaModelosClaudeAlias.ContainsKey($Modelo)) { return $JanelaModelosClaudeAlias[$Modelo] }
+    return $Modelo
+}
 
 function Get-ModeloClaudePerfil([string] $Perfil) {
-    if ($JanelaPerfisOpus -contains $Perfil) { return 'opus' }
-    if ($JanelaPerfisHaiku -contains $Perfil) { return 'haiku' }
-    return 'sonnet'
+    if ($JanelaPerfisHaiku -contains $Perfil) { return 'claude-haiku-5-5' }
+    return 'claude-sonnet-5-5'
 }
 
 # utilization de um balde -> [double] 0..100, ou $null se ausente/invalido.
@@ -80,7 +87,6 @@ function ConvertTo-LeituraJanela($resposta) {
         semana_pct = Get-PctBalde $semana
         semana_reset = Get-ResetBalde $semana
         sonnet_pct = Get-PctBalde (Get-PropOpcional $resposta 'seven_day_sonnet')
-        opus_pct   = Get-PctBalde (Get-PropOpcional $resposta 'seven_day_opus')
     }
 }
 
@@ -103,6 +109,8 @@ function Resolve-ExecutorJanela {
     if ($null -eq $Leitura) { $r.motivo = 'sem leitura'; return $r }
     # Volume mecanico: composer no Cursor. Nao desvia para Claude mesmo com sobra.
     if ($Perfil -eq 'lote') { $r.motivo = 'lote fica no Cursor'; return $r }
+    # Premium (Neon): segundo olho / escalonamento fora do Claude. Sempre Cursor.
+    if ($Perfil -in @('critico', 'debug')) { $r.motivo = 'premium fica no Cursor'; return $r }
 
     $falta = ($Leitura.cinco_reset - $Agora.ToUniversalTime()).TotalMinutes
     if ($falta -le 0) { $r.motivo = 'resets_at no passado'; return $r }
@@ -132,27 +140,11 @@ function Resolve-ExecutorJanela {
     if (-not $motivo) { $r.motivo = 'janela longe do fim'; return $r }
 
     $modelo = Get-ModeloClaudePerfil $Perfil
-    if ($modelo -eq 'opus') {
-        # Revisao critica nao desce de modelo. Plano Pro: seven_day_opus vem nulo.
-        if ($null -eq $Leitura.opus_pct) {
-            $r.motivo = 'opus semanal ausente'
-            return $r
-        }
-        if ($Leitura.opus_pct -ge $JanelaOpusSemanaMaxPct) {
-            $r.motivo = "opus semanal em $([int] $Leitura.opus_pct)%"
-            return $r
-        }
-        $r.executor = 'claude'
-        $r.modelo = 'opus'
-        $r.motivo = $motivo
-        return $r
-    }
-
     $r.executor = 'claude'
     $r.modelo = $modelo
     $r.motivo = $motivo
     if ($null -ne $Leitura.sonnet_pct -and $Leitura.sonnet_pct -ge $JanelaSonnetSemanaMaxPct) {
-        $r.modelo = 'haiku'
+        $r.modelo = 'claude-haiku-5-5'
         $r.motivo = "$motivo; sonnet semanal em $([int] $Leitura.sonnet_pct)%"
     }
     return $r
@@ -238,7 +230,7 @@ function Get-LeituraJanela {
     try {
         $semBomJ = New-Object System.Text.UTF8Encoding($false)
         # So os baldes que a regra usa: a resposta inteira traz gasto e dados da conta.
-        $paraCache = $resp | Select-Object five_hour, seven_day, seven_day_sonnet, seven_day_opus
+        $paraCache = $resp | Select-Object five_hour, seven_day, seven_day_sonnet
         [System.IO.File]::WriteAllText($cache, ($paraCache | ConvertTo-Json -Depth 4), $semBomJ)
     } catch {
         Write-AvisoJanela "nao gravou o cache ($($_.Exception.GetType().Name))"
@@ -262,7 +254,7 @@ function Show-Janela([string] $Perfil) {
     $resetLocal = $leitura.cinco_reset.ToLocalTime().ToString('HH:mm')
     Write-Host "[janela] 5h: usado=$(Format-PctJanela $leitura.cinco_pct) sobra=$($dec.sobra_pct)% falta=$($dec.falta_min)min (reset $resetLocal)" -ForegroundColor Cyan
     $resetSemana = if ($leitura.semana_reset) { " (reset $($leitura.semana_reset.ToLocalTime().ToString('dd/MM HH:mm')))" } else { '' }
-    Write-Host "[janela] 7d: $(Format-PctJanela $leitura.semana_pct)$resetSemana | sonnet 7d: $(Format-PctJanela $leitura.sonnet_pct) | opus 7d: $(Format-PctJanela $leitura.opus_pct)" -ForegroundColor DarkGray
+    Write-Host "[janela] 7d: $(Format-PctJanela $leitura.semana_pct)$resetSemana | sonnet 7d: $(Format-PctJanela $leitura.sonnet_pct)" -ForegroundColor DarkGray
     $alvo = if ($dec.executor -eq 'claude') { "claude/$($dec.modelo)" } else { 'cursor' }
     Write-Host "[janela] perfil=$Perfil -> $alvo ($($dec.motivo))" -ForegroundColor Cyan
     return 0

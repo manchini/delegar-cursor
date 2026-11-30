@@ -80,7 +80,8 @@ Assert-Eq (Decide (Leitura 63 260 66 85 10) 'implementar').modelo 'haiku' 'seman
 
 Assert-Eq (Decide (Leitura 40 30) 'analise').modelo 'sonnet' 'analise -> sonnet'
 Assert-Eq (Decide (Leitura 40 30) 'implementar').modelo 'sonnet' 'implementar -> sonnet'
-Assert-Eq (Decide (Leitura 40 30) 'lote').modelo 'haiku' 'lote -> haiku'
+Assert-Eq (Decide (Leitura 40 30) 'lote').executor 'cursor' 'lote com sobra ainda fica no Cursor'
+Assert-Eq (Decide (Leitura 40 30) 'lote').motivo 'lote fica no Cursor' 'lote: motivo'
 Assert-Eq (Decide (Leitura 40 30) 'varredura').modelo 'haiku' 'varredura -> haiku'
 Assert-Eq (Decide (Leitura 40 30 50 80) 'implementar').modelo 'haiku' 'sonnet semanal 80% -> haiku'
 Assert-Eq (Decide (Leitura 40 30 50 79) 'implementar').modelo 'sonnet' 'sonnet semanal 79% -> sonnet'
@@ -88,10 +89,12 @@ Assert-Eq (Decide (Leitura 40 200) 'lote').modelo '' 'cursor nao leva modelo cla
 
 # --- critico: Opus da assinatura em vez do Opus pago da Cursor -----------------
 
-Assert-Eq (Decide (Leitura 40 30) 'critico').modelo 'opus' 'critico -> opus'
-Assert-Eq (Decide (Leitura 40 30 50 95) 'critico').modelo 'opus' 'critico ignora o balde do sonnet'
+Assert-Eq (Decide (Leitura 40 30) 'critico').executor 'cursor' 'critico com opus_pct nulo -> cursor'
+Assert-Eq (Decide (Leitura 40 30) 'critico').motivo 'opus semanal ausente' 'critico opus nulo: motivo'
+Assert-Eq (Decide (Leitura 40 30 50 95) 'critico').executor 'cursor' 'critico ignora sonnet; opus nulo -> cursor'
 Assert-Eq (Decide (Leitura 40 30 50 $null 96 80) 'critico').executor 'cursor' 'critico com opus semanal 80% -> cursor'
 Assert-Eq (Decide (Leitura 40 30 50 $null 96 79) 'critico').executor 'claude' 'critico com opus semanal 79% -> claude'
+Assert-Eq (Decide (Leitura 40 30 50 $null 96 79) 'critico').modelo 'opus' 'critico com opus ok -> modelo opus'
 Assert-Eq (Decide (Leitura 40 200) 'critico').executor 'cursor' 'critico com janela longe do fim -> cursor'
 Assert-Eq (Get-ModeloClaudePerfil 'critico') 'opus' 'Get-ModeloClaudePerfil critico'
 
@@ -127,7 +130,8 @@ Assert-Eq ($null -eq (ConvertTo-LeituraJanelaJson '{"five_hour":{"utilization":5
 Assert-Eq (ConvertTo-LeituraJanelaJson '{"five_hour":{"utilization":140,"resets_at":"2026-11-16T12:38:00Z"}}').cinco_pct 100 'utilization > 100 satura em 100'
 
 Assert-Eq (Get-ModeloClaudePerfil 'plano') 'sonnet' 'Get-ModeloClaudePerfil plano'
-Assert-Eq (Get-ModeloClaudePerfil 'lote') 'haiku' 'Get-ModeloClaudePerfil lote'
+Assert-Eq (Get-ModeloClaudePerfil 'lote') 'sonnet' 'Get-ModeloClaudePerfil lote (nao haiku; Resolve barra antes)'
+Assert-Eq (Get-ModeloClaudePerfil 'varredura') 'haiku' 'Get-ModeloClaudePerfil varredura'
 
 Write-Host ''
 Write-Host "passou=$script:passou falhou=$script:falhou"

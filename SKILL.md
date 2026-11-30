@@ -1,7 +1,7 @@
 ---
 name: delegar-cursor
 description: Delegar trabalho do Claude Code para o Cursor CLI (agent) em modo headless, com roteamento de modelo consciente de custo e contrato de handoff. Use quando quiser poupar a janela de 5h da Anthropic, despachar trabalho mecanico ou de analise em lote, tocar planos de longa duracao entre sessoes, ou quando o usuario falar em delegar, cursor-agent, economizar cota, offload de tarefa.
-version: 1.6.0
+version: 1.6.1
 source: session-knowledge
 ---
 
@@ -11,6 +11,8 @@ Despacha tarefas para o `cursor-agent` headless. O trabalho roda **na cota da
 Cursor** e preserva a janela de 5h da Anthropic. Exceção automática: quando a
 cota da Anthropic está para expirar sem uso, o mesmo brief roda num worker
 `claude -p` (ver "Portão de janela").
+
+<!-- 1.6.1: lote sempre no Cursor; critico com seven_day_opus nulo (Pro) fica no Cursor. -->
 
 **Você é o pai: Claude Code, Opus, thinking low.** Recorta, escreve o brief,
 lê o sidecar de HANDOFF e decide. Não implementa. Thinking medium só quando o
@@ -65,16 +67,18 @@ e no frontmatter do sidecar (`executor`, `janela_*`).
 | Condição (nesta ordem) | Executor |
 |---|---|
 | Sem leitura, leitura inválida ou reset no passado | cursor |
+| Perfil `lote` | cursor (composer; não gasta Claude) |
 | Semana (7d) ≥ 90% | cursor |
 | Sobra da janela de 5h < 25% | cursor |
 | Janela de 5h vira em ≤ 60 min | **claude** |
 | Semana vira em ≤ 24 h e ainda sobra ≥ 20% dela | **claude** |
 | Qualquer outra | cursor |
 
-Modelo do worker claude: `haiku` em `lote`/`varredura` ou se o Sonnet semanal
-está ≥ 80%; `opus` em `critico` (se o Opus semanal está ≥ 80%, fica no
-Cursor); `sonnet` nos demais. São modelos **do Claude Code**, na assinatura
-Anthropic — não o Sonnet/Opus da Cursor, que é pool premium.
+Modelo do worker claude: `haiku` em `varredura` ou se o Sonnet semanal está
+≥ 80%; `opus` em `critico` só com balde `seven_day_opus` presente e abaixo
+de 80% (no Pro o balde vem nulo → Cursor); `sonnet` nos demais. São modelos
+**do Claude Code**, na assinatura Anthropic — não o Sonnet/Opus da Cursor,
+que é pool premium.
 
 - Não é consultado com `-Modelo`, `-Teto`, `-Sala` nem no perfil `debug`.
 - `critico` continua exigindo `-Premium` (OK do humano), mas é consultado: o

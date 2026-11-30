@@ -4,7 +4,7 @@ Skill para o [Claude Code](https://docs.claude.com/en/docs/claude-code) e script
 
 O trabalho roda na **cota da Cursor**. A janela de 5h da Anthropic fica para orquestrar: recortar o brief, ler o sidecar de HANDOFF e decidir se aceita, retoma ou escala. O pai não implementa. Quando fala com o humano, credita o executor com `perfil:` e `modelo:` do sidecar.
 
-**Portão de janela (1.6):** antes de despachar, o script lê a janela de 5h e os baldes semanais da Anthropic. Se a cota está para expirar sem uso (janela vira em ≤ 60 min, ou semana vira em ≤ 24 h, com sobra), o mesmo brief roda num worker `claude -p` (Sonnet/Haiku, ou Opus no perfil `critico`) em vez de ir ao Cursor. Sem leitura confiável, fica no Cursor. Requer o CLI `claude` logado (`claude auth login`); `-Janela` mostra a leitura, `-Executor cursor|claude` força um lado. Regra e limiares em `scripts/janela-claude.ps1`; detalhes no `SKILL.md`.
+**Portão de janela (1.6.1):** antes de despachar, o script lê a janela de 5h e os baldes semanais da Anthropic. Se a cota está para expirar sem uso (janela vira em ≤ 60 min, ou semana vira em ≤ 24 h, com sobra), o mesmo brief roda num worker `claude -p` (Sonnet/Haiku, ou Opus no perfil `critico` quando o balde semanal do Opus existe) em vez de ir ao Cursor. `lote` e `critico` sem balde Opus (plano Pro) ficam no Cursor. Sem leitura confiável, fica no Cursor. Requer o CLI `claude` logado (`claude auth login`); `-Janela` mostra a leitura, `-Executor cursor|claude` força um lado. Regra e limiares em `scripts/janela-claude.ps1`; detalhes no `SKILL.md`.
 
 Versão da skill: **1.4.0**.
 

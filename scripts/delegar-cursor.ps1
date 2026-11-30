@@ -81,7 +81,7 @@
   auto   : (default) o portao de janela decide entre cursor e claude.
   cursor : sempre Cursor, sem ler a janela.
   claude : sempre worker 'claude -p'. -Modelo aceita sonnet, haiku ou opus
-           (default: haiku em lote/varredura, opus em critico, sonnet nos
+           (default: haiku em varredura, opus em critico, sonnet nos
            demais). Nao combina com -Premium, -Teto, -Sala nem com debug.
 
 .PARAMETER Janela

@@ -17,7 +17,8 @@ $JanelaTimeoutSeg         = 5
 $JanelaUrl                = 'https://api.anthropic.com/api/oauth/usage'
 $JanelaBeta               = 'oauth-2025-04-20'
 $JanelaOpusSemanaMaxPct   = 80   # balde semanal do Opus acima disso: critico fica no Cursor
-$JanelaPerfisHaiku        = @('lote', 'varredura')
+$JanelaPerfisHaiku        = @('varredura')
+# lote fica no Cursor (composer); nao gasta Haiku/Sonnet da assinatura.
 # critico no Cursor e Opus do pool PAGO; o Opus do Claude Code sai da assinatura.
 $JanelaPerfisOpus         = @('critico')
 $JanelaModelosClaude      = @('sonnet', 'haiku', 'opus')
@@ -100,6 +101,8 @@ function Resolve-ExecutorJanela {
     )
     $r = @{ executor = 'cursor'; modelo = $null; motivo = ''; falta_min = $null; sobra_pct = $null }
     if ($null -eq $Leitura) { $r.motivo = 'sem leitura'; return $r }
+    # Volume mecanico: composer no Cursor. Nao desvia para Claude mesmo com sobra.
+    if ($Perfil -eq 'lote') { $r.motivo = 'lote fica no Cursor'; return $r }
 
     $falta = ($Leitura.cinco_reset - $Agora.ToUniversalTime()).TotalMinutes
     if ($falta -le 0) { $r.motivo = 'resets_at no passado'; return $r }
@@ -130,8 +133,12 @@ function Resolve-ExecutorJanela {
 
     $modelo = Get-ModeloClaudePerfil $Perfil
     if ($modelo -eq 'opus') {
-        # Revisao critica nao desce de modelo: sem Opus na assinatura, fica no Cursor.
-        if ($null -ne $Leitura.opus_pct -and $Leitura.opus_pct -ge $JanelaOpusSemanaMaxPct) {
+        # Revisao critica nao desce de modelo. Plano Pro: seven_day_opus vem nulo.
+        if ($null -eq $Leitura.opus_pct) {
+            $r.motivo = 'opus semanal ausente'
+            return $r
+        }
+        if ($Leitura.opus_pct -ge $JanelaOpusSemanaMaxPct) {
             $r.motivo = "opus semanal em $([int] $Leitura.opus_pct)%"
             return $r
         }

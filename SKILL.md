@@ -12,7 +12,7 @@ Cursor** e preserva a janela de 5h da Anthropic. Exceção automática: quando a
 cota da Anthropic está para expirar sem uso, o mesmo brief roda num worker
 `claude -p` (ver "Portão de janela").
 
-<!-- 1.7.0: critico/debug = gemini-4-neon-high; worker claude pinado em *-5-5; premium nao desvia. -->
+<!-- 1.7.0: critico/debug = gemini-4-neon-high; worker claude pinado (sonnet/opus 5-6, haiku 5-5); premium nao desvia. -->
 
 **Você é o pai: Claude Code, Opus, thinking low.** Recorta, escreve o brief,
 lê o sidecar de HANDOFF e decide. Não implementa. Thinking medium só quando o
@@ -75,9 +75,9 @@ e no frontmatter do sidecar (`executor`, `janela_*`).
 | Semana vira em ≤ 24 h e ainda sobra ≥ 20% dela | **claude** |
 | Qualquer outra | cursor |
 
-Modelo do worker claude (IDs pinados 5.5): `claude-haiku-5-5` em `varredura`
-ou se o Sonnet semanal está ≥ 80%; `claude-sonnet-5-5` nos demais. Aliases
-`sonnet`/`haiku`/`opus` em `-Modelo` resolvem para `claude-*-5-5`. São modelos
+Modelo do worker claude (IDs pinados): `claude-haiku-5-5` em `varredura`
+ou se o Sonnet semanal está ≥ 80%; `claude-sonnet-5-6` nos demais. Aliases
+`sonnet`/`haiku`/`opus` em `-Modelo` resolvem para esses IDs (`opus` = `claude-opus-5-6`). São modelos
 **do Claude Code**, na assinatura Anthropic — não o Sonnet/Opus da Cursor.
 
 - Não é consultado com `-Modelo`, `-Teto`, `-Sala` nem com perfil premium
@@ -87,7 +87,7 @@ ou se o Sonnet semanal está ≥ 80%; `claude-sonnet-5-5` nos demais. Aliases
   outro fornecedor).
 - `-Continuar` segue o executor do run anterior do rótulo.
 - `-Executor cursor` ou `-Executor claude` força um lado (`claude` aceita
-  `-Modelo sonnet|haiku|opus` ou os IDs `claude-*-5-5`).
+  `-Modelo sonnet|haiku|opus` ou os IDs `claude-*` pinados).
 - `& $d -Janela [-Perfil x]` mostra a leitura e a decisão sem despachar.
 - O worker claude roda sem MCP e sem o histórico desta sessão: o brief
   continua tendo que ser autocontido. O conjunto de ferramentas é mínimo de
@@ -124,7 +124,7 @@ janela de 5h é a mesma para todos os modelos.
    `perfil=implementar modelo=cursor-grok-4.6-high pool=abrangente`. Quem
    analisou ou editou foi esse modelo; "implementei" sem nomeá-lo é crédito
    errado. Sem `modelo:` → diga o perfil e que o worker foi o Cursor CLI.
-   Com `executor: claude`, credite `executor=claude modelo=claude-sonnet-5-5`
+   Com `executor: claude`, credite `executor=claude modelo=claude-sonnet-5-6`
    (worker `claude -p`, não você).
 
 **Um writer por conjunto de paths** no mesmo checkout. Paths disjuntos (ex.

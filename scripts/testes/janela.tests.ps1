@@ -77,13 +77,13 @@ Assert-Eq (Decide (Leitura 63 260 66 85 10) 'implementar').modelo 'claude-haiku-
 
 # --- modelo -------------------------------------------------------------------
 
-Assert-Eq (Decide (Leitura 40 30) 'analise').modelo 'claude-sonnet-5-5' 'analise -> sonnet 5.5'
-Assert-Eq (Decide (Leitura 40 30) 'implementar').modelo 'claude-sonnet-5-5' 'implementar -> sonnet 5.5'
+Assert-Eq (Decide (Leitura 40 30) 'analise').modelo 'claude-sonnet-5-6' 'analise -> sonnet 5.6'
+Assert-Eq (Decide (Leitura 40 30) 'implementar').modelo 'claude-sonnet-5-6' 'implementar -> sonnet 5.6'
 Assert-Eq (Decide (Leitura 40 30) 'lote').executor 'cursor' 'lote com sobra ainda fica no Cursor'
 Assert-Eq (Decide (Leitura 40 30) 'lote').motivo 'lote fica no Cursor' 'lote: motivo'
 Assert-Eq (Decide (Leitura 40 30) 'varredura').modelo 'claude-haiku-5-5' 'varredura -> haiku 5.5'
 Assert-Eq (Decide (Leitura 40 30 50 80) 'implementar').modelo 'claude-haiku-5-5' 'sonnet semanal 80% -> haiku 5.5'
-Assert-Eq (Decide (Leitura 40 30 50 79) 'implementar').modelo 'claude-sonnet-5-5' 'sonnet semanal 79% -> sonnet 5.5'
+Assert-Eq (Decide (Leitura 40 30 50 79) 'implementar').modelo 'claude-sonnet-5-6' 'sonnet semanal 79% -> sonnet 5.6'
 Assert-Eq (Decide (Leitura 40 200) 'lote').modelo '' 'cursor nao leva modelo claude'
 
 # --- premium: critico/debug sempre no Cursor (Neon) ---------------------------
@@ -93,14 +93,14 @@ Assert-Eq (Decide (Leitura 40 30) 'critico').motivo 'premium fica no Cursor' 'cr
 Assert-Eq (Decide (Leitura 40 30) 'debug').executor 'cursor' 'debug com janela no fim -> cursor'
 Assert-Eq (Decide (Leitura 40 30) 'debug').motivo 'premium fica no Cursor' 'debug: motivo'
 Assert-Eq (Decide (Leitura 40 200) 'critico').executor 'cursor' 'critico com janela longe do fim -> cursor'
-Assert-Eq (Get-ModeloClaudePerfil 'critico') 'claude-sonnet-5-5' 'Get-ModeloClaudePerfil critico (nao opus; Resolve barra antes)'
+Assert-Eq (Get-ModeloClaudePerfil 'critico') 'claude-sonnet-5-6' 'Get-ModeloClaudePerfil critico (nao opus; Resolve barra antes)'
 
-# --- aliases -> IDs pinados 5.5 -----------------------------------------------
+# --- aliases -> IDs pinados -----------------------------------------------
 
-Assert-Eq (ConvertTo-ModeloClaude 'sonnet') 'claude-sonnet-5-5' 'alias sonnet -> 5.5'
+Assert-Eq (ConvertTo-ModeloClaude 'sonnet') 'claude-sonnet-5-6' 'alias sonnet -> 5.6'
 Assert-Eq (ConvertTo-ModeloClaude 'haiku') 'claude-haiku-5-5' 'alias haiku -> 5.5'
-Assert-Eq (ConvertTo-ModeloClaude 'opus') 'claude-opus-5-5' 'alias opus -> 5.5'
-Assert-Eq (ConvertTo-ModeloClaude 'claude-sonnet-5-5') 'claude-sonnet-5-5' 'ID pinado permanece'
+Assert-Eq (ConvertTo-ModeloClaude 'opus') 'claude-opus-5-6' 'alias opus -> 5.6'
+Assert-Eq (ConvertTo-ModeloClaude 'claude-sonnet-5-6') 'claude-sonnet-5-6' 'ID pinado permanece'
 
 # --- campos de saida ----------------------------------------------------------
 
@@ -132,8 +132,8 @@ Assert-Eq ($null -eq (ConvertTo-LeituraJanelaJson '{"five_hour":{"utilization":-
 Assert-Eq ($null -eq (ConvertTo-LeituraJanelaJson '{"five_hour":{"utilization":50,"resets_at":"amanha"}}')) $true 'resets_at invalido -> null'
 Assert-Eq (ConvertTo-LeituraJanelaJson '{"five_hour":{"utilization":140,"resets_at":"2026-11-16T12:38:00Z"}}').cinco_pct 100 'utilization > 100 satura em 100'
 
-Assert-Eq (Get-ModeloClaudePerfil 'plano') 'claude-sonnet-5-5' 'Get-ModeloClaudePerfil plano'
-Assert-Eq (Get-ModeloClaudePerfil 'lote') 'claude-sonnet-5-5' 'Get-ModeloClaudePerfil lote (nao haiku; Resolve barra antes)'
+Assert-Eq (Get-ModeloClaudePerfil 'plano') 'claude-sonnet-5-6' 'Get-ModeloClaudePerfil plano'
+Assert-Eq (Get-ModeloClaudePerfil 'lote') 'claude-sonnet-5-6' 'Get-ModeloClaudePerfil lote (nao haiku; Resolve barra antes)'
 Assert-Eq (Get-ModeloClaudePerfil 'varredura') 'claude-haiku-5-5' 'Get-ModeloClaudePerfil varredura'
 
 Write-Host ''

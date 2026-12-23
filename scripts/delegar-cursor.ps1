@@ -10,7 +10,7 @@
   POOLS (conta Pro+):
     abrangente : composer-2.5, cursor-grok-4.6-high/xhigh, grok-4.7-high/xhigh
                  (4.7: ~2-2,5x tokens por tarefa; so via -Modelo, com aviso)
-    premium    : gemini-4-neon-high, claude-opus-5-5, claude-sonnet-5-5, fable-5 -> cota paga
+    premium    : gemini-4-neon-high, claude-opus-5-6, claude-sonnet-5-6, fable-5 -> cota paga
 
   PORTAO DE JANELA (-Executor auto, o default):
     Antes do despacho o script le a janela de 5h da Anthropic (endpoint de
@@ -80,8 +80,8 @@
   auto   : (default) o portao de janela decide entre cursor e claude.
   cursor : sempre Cursor, sem ler a janela.
   claude : sempre worker 'claude -p'. -Modelo aceita sonnet/haiku/opus
-           (aliases -> claude-*-5-5) ou os IDs pinados. Default:
-           claude-haiku-5-5 em varredura, claude-sonnet-5-5 nos demais.
+           (aliases -> sonnet/opus 5-6, haiku 5-5) ou os IDs pinados. Default:
+           claude-haiku-5-5 em varredura, claude-sonnet-5-6 nos demais.
            Nao combina com -Premium, -Teto, -Sala nem com critico/debug.
 
 .PARAMETER Janela
@@ -286,7 +286,7 @@ if (-not $Doctor -and $Executor -eq 'claude') {
         throw "-Executor claude nao atende o perfil '$Perfil' (outro fornecedor, de proposito). Use o Cursor com -Premium."
     }
     if ($Modelo -and ($JanelaModelosClaude -notcontains $Modelo)) {
-        throw "-Executor claude aceita -Modelo sonnet|haiku|opus (ou claude-*-5-5). Recebido: '$Modelo'."
+        throw "-Executor claude aceita -Modelo sonnet|haiku|opus (ou claude-sonnet-5-6, claude-opus-5-6, claude-haiku-5-5). Recebido: '$Modelo'."
     }
     if ($Modelo) { $Modelo = ConvertTo-ModeloClaude $Modelo }
     $executorEfetivo = 'claude'
@@ -461,7 +461,7 @@ if (-not $Doctor) {
                     ConvertTo-ModeloClaude $anterior.modelo
                 } else { $null }
             } elseif ($JanelaModelosClaude -notcontains $Modelo) {
-                throw '-Continuar em sessao do claude aceita -Modelo sonnet|haiku|opus (ou claude-*-5-5).'
+                throw '-Continuar em sessao do claude aceita -Modelo sonnet|haiku|opus (ou claude-sonnet-5-6, claude-opus-5-6, claude-haiku-5-5).'
             } else {
                 $Modelo = ConvertTo-ModeloClaude $Modelo
             }
@@ -663,7 +663,7 @@ if ($Doctor) { Invoke-DelegarDoctor }
 
 $idsConhecidos = if ($executorEfetivo -eq 'cursor') { @(Get-ModelosConhecidos -Exe $agentExe) } else { @() }
 if ($executorEfetivo -ne 'cursor') {
-    # sonnet/haiku/opus (e claude-*-5-5) sao do Claude Code; nao ha slug de Cursor a validar.
+    # sonnet/haiku/opus (e os IDs claude-* pinados) sao do Claude Code; nao ha slug de Cursor a validar.
 } elseif ($idsConhecidos.Count -gt 0 -and ($idsConhecidos -notcontains $Modelo)) {
     $idsConhecidos = Get-ModelosConhecidos -Exe $agentExe -Forcar
     if ($idsConhecidos.Count -gt 0 -and ($idsConhecidos -notcontains $Modelo)) {

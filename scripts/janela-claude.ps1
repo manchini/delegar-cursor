@@ -18,13 +18,13 @@ $JanelaUrl                = 'https://api.anthropic.com/api/oauth/usage'
 $JanelaBeta               = 'oauth-2025-04-20'
 $JanelaPerfisHaiku        = @('varredura')
 # lote fica no Cursor (composer); critico/debug sao premium (Neon) e tambem.
-# Aliases sonnet/haiku/opus resolvem para 5.5; IDs pinados tambem sao aceitos.
+# Aliases sonnet/haiku/opus resolvem para sonnet/opus 5.6 e haiku 5.5; IDs pinados tambem sao aceitos.
 $JanelaModelosClaudeAlias = @{
-    'sonnet' = 'claude-sonnet-5-5'
+    'sonnet' = 'claude-sonnet-5-6'
     'haiku'  = 'claude-haiku-5-5'
-    'opus'   = 'claude-opus-5-5'
+    'opus'   = 'claude-opus-5-6'
 }
-$JanelaModelosClaude      = @('sonnet', 'haiku', 'opus', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-opus-5-5')
+$JanelaModelosClaude      = @('sonnet', 'haiku', 'opus', 'claude-sonnet-5-6', 'claude-haiku-5-5', 'claude-opus-5-6')
 
 function ConvertTo-ModeloClaude([string] $Modelo) {
     if ($JanelaModelosClaudeAlias.ContainsKey($Modelo)) { return $JanelaModelosClaudeAlias[$Modelo] }
@@ -33,7 +33,7 @@ function ConvertTo-ModeloClaude([string] $Modelo) {
 
 function Get-ModeloClaudePerfil([string] $Perfil) {
     if ($JanelaPerfisHaiku -contains $Perfil) { return 'claude-haiku-5-5' }
-    return 'claude-sonnet-5-5'
+    return 'claude-sonnet-5-6'
 }
 
 # utilization de um balde -> [double] 0..100, ou $null se ausente/invalido.
